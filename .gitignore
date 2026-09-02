@@ -7,7 +7,6 @@
 .RData
 .Ruserdata
 doc/
-docs/
 Meta/
 # validation and release local
 _validation/
