@@ -371,7 +371,7 @@ A publication-quality methods section should include:
 
 A useful developer-side exercise is:
 
-1. create a complete `r × c` lattice;
+1. create a complete r × c lattice;
 2. choose known `rho_row` and `rho_col`;
 3. construct `R_row \otimes R_col` or the equivalent pairwise formula;
 4. add block random variance and nugget;

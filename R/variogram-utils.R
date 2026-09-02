@@ -308,6 +308,7 @@ afs_vgm_distance_matrix <- function(coords, anisotropy = NULL) {
 afs_vgm_covariance <- function(coords, family, nugget, psill, range, shape = NULL, anisotropy = NULL, jitter = 1e-9) {
   D <- afs_vgm_distance_matrix(coords, anisotropy)
   C <- psill * afs_vgm_corr(D, family, range, shape)
+  C <- matrix(C, nrow = nrow(D), ncol = ncol(D))
   diag(C) <- diag(C) + nugget + jitter * max(1, nugget + psill)
   C
 }

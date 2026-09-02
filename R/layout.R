@@ -91,7 +91,7 @@ afs_layout <- function(x, row = NULL, col = NULL, x_coord = NULL, y_coord = NULL
       if (length(hit)) { ii <- c(ii, rep.int(i,length(hit))); jj <- c(jj, hit) }
     }
     adjacency <- Matrix::sparseMatrix(i=ii, j=jj, x=1, dims=c(n,n), symmetric=FALSE)
-    adjacency <- (adjacency + base::t(adjacency)) > 0
+    adjacency <- (adjacency + Matrix::t(adjacency)) > 0
   }
   acquisition_order <- seq_len(nrow(dat))
   if (serpentine && !is.null(rr)) {
