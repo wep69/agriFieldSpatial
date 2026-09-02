@@ -1,0 +1,490 @@
+---
+title: "Bayesian Spatial Field Trials: SPDE, AR1 x AR1, MCMC and NNGP"
+author: "agriFieldSpatial team"
+output: rmarkdown::html_vignette
+vignette: >
+  %\VignetteIndexEntry{Bayesian Spatial Field Trials}
+  %\VignetteEngine{knitr::rmarkdown}
+  %\VignetteEncoding{UTF-8}
+bibliography: references.bib
+---
+
+# 1. Why a Bayesian layer belongs after design, diagnostics, and bootstrap
+
+A Bayesian spatial model is not a substitute for understanding the field design. In `agriFieldSpatial`, release 0.8.0 comes after the design-aware baseline, residual diagnostics, variography, kriging, field-trial spatial models, comparative precision analysis, influence diagnostics, and dependence-aware bootstrap. This ordering matters because priors and latent fields cannot repair an undefined experimental unit or a treatment effect confounded with position.
+
+The Bayesian layer answers a different set of questions. It can propagate uncertainty in latent spatial fields and hyperparameters, express prior information directly, and report posterior probabilities for scientifically defined events. These are posterior statements conditional on a model and priors. They are not bootstrap selection frequencies.
+
+# 2. Three routes, three scientific roles
+
+| Route | Function | Geometry | Primary role | Validation tier |
+|---|---|---|---|---|
+| Matérn/SPDE | `afs_bayes_spde()` | regular or irregular metric coordinates | latent continuous-space field and posterior prediction | Tier 2 |
+| separable lattice | `afs_bayes_ar1xar1()` | complete ordered row-column grid | posterior uncertainty for directional lattice correlation | Tier 2 |
+| MCMC/NNGP | `afs_bayes_mcmc()` | point-referenced coordinates | sensitivity, large-n NNGP, cross-engine checking | Tier 2/3 |
+
+The routes are not interchangeable. A Matérn field describes continuous-space dependence through range and smoothness-related structure. AR1 × AR1 assumes a separable lattice process. NNGP deliberately approximates a Gaussian process through nearest-neighbor conditioning for scale.
+
+# 3. The prior is part of the scientific model
+
+`agriFieldSpatial` does not provide hidden default priors in the 0.8.0 public Bayesian functions. The caller must state priors explicitly. For SPDE, the package uses the probability statements accepted by `INLA::inla.spde2.pcmatern()`: a range threshold and probability, and a marginal standard-deviation threshold and upper-tail probability. The official INLA documentation defines these parameters directly [@Selle2019].
+
+```{r eval=FALSE}
+b_spde <- afs_bayes_spde(
+  yield ~ genotype + factor(block),
+  data = wheat_xy,
+  design = design,
+  coordinates = c("x", "y"),
+  prior_range = c(20, 0.05),
+  prior_sigma = c(5, 0.05)
+)
+```
+
+The numbers above are teaching values only. They should be justified using coordinate units, plausible field length scales, response scale, historical trials, expert knowledge, or a documented sensitivity analysis.
+
+# 4. PC priors for a Matérn field
+
+For the two-dimensional PC Matérn parameterization used by INLA, the analyst supplies statements of the form
+
+- $P(\rho < \rho_0)=p_\rho$ for spatial range;
+- $P(\sigma > \sigma_0)=p_\sigma$ for marginal field standard deviation.
+
+These are easier to communicate scientifically than opaque priors on internal $\kappa$ and $\tau$. The package therefore stores both original probability statements in the returned object and does not replace them with unlabelled internal hyperparameters.
+
+# 5. Mesh choice is inferential metadata
+
+The mesh controls the numerical representation of the latent field. A very coarse mesh can underspecify local structure, while an unnecessarily fine mesh increases computation and can expose numerical weaknesses. Report at minimum coordinate units, domain extent, mesh construction rule, number of nodes, prior range and prior sigma.
+
+When a prebuilt mesh is supplied, it is retained. When the package constructs a mesh through the validated 0.5.0 SPDE adapter, the resulting mesh is likewise retained.
+
+# 6. Posterior output from `afs_bayes_spde()`
+
+The returned `afs_bayes` object keeps fixed-effect posterior summaries, hyperparameter summaries, random-effect summaries where supplied by INLA, fitted-value summaries, WAIC, DIC, CPO/PIT when available, the spatial mesh summary, priors, routing information, and a hash tied to the canonical data.
+
+The package does not declare a model satisfactory merely because INLA returned an object. Inspect prior sensitivity, CPO failures, posterior field behavior, treatment/genotype stability, and predictive adequacy.
+
+# 7. Genotype fixed or random remains a design question
+
+A Bayesian field does not erase the distinction between fixed and random genotype effects. `genotype="auto"` respects the preserved `AfsDesign`. An explicit `genotype="fixed"` or `"random"` request is checked against the design role and a conflict is rejected rather than silently changed.
+
+# 8. Why separable AR1 × AR1 is not additive row plus column
+
+For row index $r$ and column index $c$, the separable correlation is
+
+$$\operatorname{Cor}(e_{rc},e_{r'c'}) = \rho_r^{|r-r'|}\rho_c^{|c-c'|}.$$
+
+The corresponding full-grid covariance is based on a Kronecker product. An additive model with one row AR1 term and one column AR1 term has a different covariance geometry and should not be labelled AR1 × AR1.
+
+# 9. Bayesian AR1 × AR1 by explicit grid integration
+
+Release 0.8.0 uses a finite correlation grid. For each pair $(\rho_r,\rho_c)$, the package constructs the separable precision, supplies it to INLA as a fixed structured field, obtains a marginal likelihood, evaluates the explicit priors, and computes
+
+$$w_{ij} \propto p(y\mid \rho_{r,i},\rho_{c,j})\,p(\rho_{r,i})\,p(\rho_{c,j}).$$
+
+Weights are normalized with a log-sum-exp calculation. This is a transparent quadrature approximation. It is not presented as a continuous exact posterior. Grid extent and resolution belong in the report.
+
+```{r eval=FALSE}
+b_ar <- afs_bayes_ar1xar1(
+  yield ~ genotype + factor(block),
+  data = wheat,
+  design = design,
+  prior_rho_row = c(0, 0.75),
+  prior_rho_col = c(0, 0.75),
+  prior_precision = c(5, 0.05),
+  control = list(rho_grid = seq(-0.8, 0.8, by = 0.2))
+)
+```
+
+# 10. Correlation priors on Fisher-z scale
+
+The public prior for each AR1 correlation is Normal on $z=\operatorname{atanh}(\rho)$. This keeps support inside $(-1,1)$ after transformation and provides a simple sensitivity scale. The Jacobian of the transformation is included when evaluating density on the rho grid.
+
+# 11. Failed grid cells are data, not clutter
+
+A grid cell can fail because of a backend error, an ill-conditioned precision, or a marginal-likelihood problem. Deleting those cells before reporting can make posterior concentration look stronger than it is. The grid table therefore retains `status` and `message`, and the diagnostics report the number of successful and failed cells.
+
+# 12. Effective posterior grid size
+
+The diagnostic $1/\sum_i w_i^2$ is reported as an effective grid-size summary. A value near one means almost all posterior weight is concentrated on a single evaluated cell. This can reflect strong information, a coarse grid, or a boundary problem. It must be interpreted with the grid definition.
+
+# 13. MCMC with `spBayes`
+
+`spBayes` fits Bayesian point-referenced spatial models by MCMC and supports Gaussian spatial regression with exponential, Matérn, spherical and Gaussian covariance choices [@spBayes2026; @FinleyBanerjeeGelfand2015]. Release 0.8.0 deliberately expects backend-native prior, starting-value, and tuning lists. This preserves the meaning documented by the upstream engine and avoids an unreliable universal prior translator.
+
+```{r eval=FALSE}
+b_mcmc <- afs_bayes_mcmc(
+  yield ~ treatment,
+  data = field_xy,
+  engine = "spBayes",
+  covariance = "matern",
+  priors = sp_priors,
+  starting = sp_start,
+  tuning = sp_tune,
+  chains = 4, iter = 5000, warmup = 1000, seed = 260801
+)
+```
+
+# 14. NNGP for larger point-referenced problems
+
+`spNNGP` implements Bayesian nearest-neighbor Gaussian-process regression and is designed for much larger point-referenced datasets [@spNNGP2026; @FinleyDattaBanerjee2022]. The neighbor count is part of the approximation and must be recorded. A response NNGP is not automatically equivalent to a full GP or an SPDE fit.
+
+# 15. Python remains optional
+
+The `pymc` engine is Tier 3. The package does not generate an opaque Python model automatically. A user who needs a PyMC benchmark supplies a validated bridge function through `reticulate`. This keeps Python optional and makes the cross-language model explicit.
+
+# 16. Sampler diagnostics
+
+Backend-native chain diagnostics are the authoritative source. Where posterior samples are exposed, the package retains them and records effective-sample information when `coda` is available. A request for multiple chains is represented as multiple independently seeded backend fits when the upstream engine itself exposes a single-chain object. Chain failures remain visible.
+
+Do not interpret posterior intervals from poorly mixing chains. Inspect trace behavior, effective sample size, autocorrelation, acceptance behavior, parameter boundaries and, where meaningful, multi-chain convergence diagnostics.
+
+# 17. Posterior prediction versus parameter inference
+
+A posterior distribution for a treatment effect, a latent spatial field and a future observation answer different questions. Clearly label whether uncertainty refers to the latent process, observation-scale prediction, genotype effect, hyperparameter, or derived probability.
+
+# 18. Bootstrap frequency is not posterior probability
+
+Suppose a genotype was top five in 83% of bootstrap replicates. This is a resampling stability statement. Suppose a Bayesian model gives posterior probability 0.83 that the same genotype belongs to the top five under a defined posterior estimand. That is a conditional posterior probability. Similar numbers do not make the statements interchangeable.
+
+# 19. Prior sensitivity should be planned
+
+For consequential results, refit at least a small set of scientifically defensible prior scenarios. Vary range priors, spatial variance priors, and, for AR1 × AR1, correlation priors. Report whether treatment/genotype conclusions, spatial range, uncertainty intervals, and predictive scores materially change.
+
+# 20. Comparison with frequentist spatial fits
+
+A frequentist and Bayesian analysis need not use identical numerical machinery to be scientifically comparable. Compare estimands, fitted spatial scale, residual behavior, treatment/genotype ordering, predictive performance, and interval calibration. Do not compare a REML objective directly with a posterior probability.
+
+# 21. Three agronomic workflows
+
+## 21.1 Wheat breeding field
+
+Start with `afs_design()`, fit and diagnose a frequentist spatial candidate, inspect bootstrap rank uncertainty, then fit `afs_bayes_spde()` with documented PC priors. Compare posterior genotype effects with BLUP/PEV conclusions without treating one framework as a significance check on the other.
+
+## 21.2 Soybean disease surface
+
+For a binary disease endpoint at point locations, retain the response family and use an admissible SPDE likelihood. Report posterior disease-risk structure on the appropriate scale and distinguish latent spatial variation from treatment effects.
+
+## 21.3 Large precision-agriculture field
+
+For thousands of point observations, an NNGP sensitivity fit can be more computationally practical than a dense GP. Record neighbor count, ordering, priors, starting values, sampler diagnostics and predictive target.
+
+# 22. Minimum reporting checklist
+
+- experimental unit and randomization;
+- coordinate system and units;
+- response family and link;
+- fixed/random genotype role;
+- backend and version;
+- explicit prior definitions;
+- mesh or lattice/grid approximation;
+- MCMC/NNGP approximation settings where applicable;
+- posterior diagnostic failures;
+- posterior interval/probability definition;
+- prior sensitivity;
+- predictive diagnostics;
+- seed and package versions;
+- distinction from bootstrap results.
+
+# 23. What remains for 0.9.0
+
+Release 0.8.0 estimates uncertainty. It does not yet convert that uncertainty into future-design decisions. Release 0.9.0 will use posterior or bootstrap distributions of plausible field processes in simulation, power analysis, candidate-design evaluation and recommendation.
+
+
+# 24. Prior elicitation from field dimensions
+
+A range prior should be interpretable in the physical units used by the coordinates. If `x` and `y` are metres, a statement such as `prior_range = c(20, 0.05)` means that the analyst considers ranges below 20 m to have five percent prior probability under the INLA PC convention. The value should not be copied mechanically between experiments whose plot dimensions, row spacing, or field extent differ.
+
+A practical elicitation sequence is:
+
+1. record plot width and length;
+2. compute the field extent in both directions;
+3. identify spatial scales that would be agronomically implausible or too local to distinguish from nugget variation;
+4. identify a plausible upper scale associated with field-wide fertility, moisture, elevation, or management gradients;
+5. translate these statements into one or more prior scenarios;
+6. compare posterior conclusions across those scenarios.
+
+When row and column indices are used only as lattice positions, do not interpret one grid unit as one metre unless plot spacing really is one metre. `afs_bayes_spde()` therefore expects metric coordinates by default.
+
+# 25. Prior elicitation for marginal spatial standard deviation
+
+The spatial standard-deviation prior is on the scale of the latent field, not automatically the raw response. In a Gaussian yield model this can be close to the response scale. In a binomial or count model it is typically on the latent link scale. A prior that is reasonable for tonnes per hectare can be nonsensical on a logit scale.
+
+One useful strategy is to compare the proposed spatial standard deviation with the residual spread from the design-aware baseline. This is not an empirical-Bayes rule for automatically choosing the prior. It is a scale check. If the prior places substantial mass on spatial variation several orders of magnitude larger than any plausible response variation, that deserves explicit justification.
+
+# 26. PC prior calibration equations
+
+For a two-dimensional Matérn field using the PC prior formulation documented by INLA, the range component can be understood through
+
+$$
+P(\rho < \rho_0)=p_\rho.
+$$
+
+For dimension $d=2$, the exponential-rate representation behind that probability has
+
+$$
+\lambda_\rho=-\log(p_\rho)\rho_0.
+$$
+
+For the marginal standard deviation,
+
+$$
+P(\sigma > \sigma_0)=p_\sigma,
+\qquad
+\lambda_\sigma=-\frac{\log(p_\sigma)}{\sigma_0}.
+$$
+
+These transformations are useful for checking a prior specification numerically, but the package preserves the more interpretable probability statements supplied by the analyst. Internal parameterization should not replace the scientific description in a report.
+
+# 27. Mesh sensitivity
+
+A single mesh should not be treated as unquestionable. A mesh-sensitivity study can compare a primary mesh with one moderately finer and one moderately coarser representation while preserving the same prior statements. Key quantities to compare include:
+
+- fixed treatment or genotype effects;
+- posterior spatial range;
+- marginal spatial standard deviation;
+- fitted latent field at observed locations;
+- predictive summaries;
+- CPO or other predictive diagnostics;
+- computation and numerical warnings.
+
+Material changes imply that numerical representation contributes non-negligible uncertainty. The response is not to pick whichever mesh gives the preferred biological conclusion. The response is to improve the numerical design or report sensitivity.
+
+# 28. Coordinate scaling and priors
+
+Rescaling coordinates changes the numerical meaning of range. If coordinates are converted from metres to kilometres, a range prior must be transformed accordingly. The package retains coordinate column names and priors, but it cannot infer whether a numeric column labelled `x` is metres, centimetres, plot units, or projected kilometres unless the data contract records that information.
+
+For reproducibility, report coordinate units next to every range posterior. A value such as `range = 12` is incomplete without a unit.
+
+# 29. Posterior fixed effects and genotype decisions
+
+Posterior fixed-effect summaries answer questions conditional on the stated model and priors. A posterior mean and a 95% credible interval should not be reported as if they were a frequentist estimate and confidence interval with different software.
+
+For genotype selection, useful posterior targets may include:
+
+- probability that a genotype exceeds a reference;
+- probability that a genotype belongs to a top-k set;
+- posterior expected difference from a check;
+- posterior loss under an agronomic decision rule.
+
+Release 0.8.0 does not invent a universal selection rule. The estimand and decision threshold should be specified by the analysis.
+
+# 30. Posterior latent field versus observed response
+
+The latent spatial field is not the same object as the observed response surface. For a Gaussian model, an observation may be decomposed conceptually into fixed mean structure, random design/genetic structure, latent spatial field, and observation-level error. Mapping the latent field should therefore use a legend and caption that identify it as such.
+
+A common reporting error is to call the latent field “adjusted yield”. The field is a model component. Adjusted genotype means or BLUPs are different estimands.
+
+# 31. CPO and predictive diagnostics
+
+INLA can provide conditional predictive ordinates and probability-integral-transform information. These diagnostics can reveal observations that are poorly predicted by the fitted model. They should be interpreted together with the influence and local-anomaly tools introduced in release 0.7.0.
+
+A low CPO for one plot does not prove data error. The plot can be biologically unusual, locally damaged, poorly represented by the covariance model, or influential because of its treatment allocation. The original fieldbook and data provenance remain essential.
+
+# 32. WAIC and DIC are not automatic selectors
+
+`afs_bayes_spde()` retains WAIC and DIC when INLA provides them, but 0.8.0 does not turn these values into an automatic Bayesian winner. Reasons include:
+
+- models can target different scientific quantities;
+- approximation quality can differ;
+- priors can differ materially;
+- predictive criteria do not replace design validity;
+- a small numerical difference may have little practical meaning.
+
+The package philosophy from `afs_compare()` remains: comparison supports a scientific question; it does not create a leaderboard detached from the experiment.
+
+# 33. AR1 × AR1 grid resolution
+
+A finite posterior grid introduces discretization. A coarse grid can make credible intervals artificially stair-stepped and can miss a narrow posterior mode. An extremely fine grid can be computationally expensive because each cell requires a backend fit.
+
+The recommended workflow is two-stage. Begin with a broad grid that covers defensible negative and positive correlations. Inspect posterior concentration and failed cells. Then, when necessary, run a refined grid covering the posterior-supported region while retaining the broad-grid result as sensitivity evidence.
+
+Never refine only around the correlation values that produce a desired treatment ranking.
+
+# 34. Negative spatial correlation
+
+The default grid allows negative correlations because an ordered field process can in principle alternate at adjacent positions. In many agricultural fields strong negative AR1 correlation may be less plausible than positive correlation, but excluding it should be a prior/scientific decision rather than a hidden computational restriction.
+
+A prior centred at zero with moderate Fisher-z spread allows the data to support either direction. A prior centred positively can represent genuine prior information, but should be justified using previous trials or known process structure.
+
+# 35. Boundary concentration
+
+Posterior mass near $|\rho|=1$ deserves special attention. It can indicate very persistent spatial structure, weak identifiability, a missing trend term, or a grid that does not adequately represent the posterior region. Report the grid boundaries and the posterior mass on edge cells.
+
+The package stores the full grid table so a local validation script can calculate edge-mass diagnostics without reconstructing the analysis.
+
+# 36. Separable covariance assumptions
+
+AR1 × AR1 assumes that row and column dependence combine multiplicatively and that the same row correlation applies throughout the field, likewise for columns. This can be a useful model for regular agricultural trials, but it is not universal.
+
+Evidence against separability can include directional variograms with changing ranges, localized patches, curved gradients, or different correlation behavior across field zones. In these cases, SPDE, P-splines, or other spatial structures can be more defensible.
+
+# 37. Comparing AR1 × AR1 with SPDE
+
+A comparison between Bayesian AR1 × AR1 and Bayesian SPDE should focus on scientific and predictive consequences rather than parameter names. A row correlation of 0.7 is not numerically comparable with a Matérn range of 25 m.
+
+Compare instead:
+
+- fitted treatment/genotype effects;
+- uncertainty of those effects;
+- predictive behavior;
+- residual/local anomaly patterns;
+- field-scale structures implied by each model;
+- sensitivity to priors;
+- computational failures;
+- whether the geometry supports each model.
+
+# 38. Backend-native MCMC priors
+
+The `spBayes::spLM()` documentation defines prior tags such as `sigma.sq.ig`, `tau.sq.ig`, `phi.unif`, `nu.unif`, `beta.norm`, and `beta.flat` [@FinleyBanerjeeGelfand2015]. `spNNGP` uses closely related but engine-specific lists [@FinleyDattaBanerjee2022].
+
+`agriFieldSpatial` deliberately does not accept a generic `prior_range` and silently convert it to `phi.Unif` for these engines. Range and decay parameterizations differ across covariance families and software. An incorrect automatic translator would be more dangerous than requiring explicit backend-native priors.
+
+# 39. Starting values are not priors
+
+MCMC starting values initialize a chain. They do not express prior belief. Report and diagnose both separately. Poor starting values can cause long transients or apparent non-convergence even when the prior is reasonable.
+
+The 0.8.0 adapters require explicit starting values for `spBayes` and `spNNGP` rather than constructing undocumented values from the data. This makes local validation more demanding but also more reproducible.
+
+# 40. Multiple requested chains
+
+Some spatial R engines return one chain-like fit per call. `afs_bayes_mcmc()` represents a multi-chain request by running independently seeded backend fits. The seed sequence is stored. A failed chain remains recorded rather than being replaced by an extra successful run.
+
+This means that `chains = 4` means four attempted independently initialized fits under the package wrapper. It does not guarantee that every backend exposes the same multi-chain diagnostic structure as Stan or PyMC.
+
+# 41. Warmup handling
+
+For backend sample matrices exposed by the adapter, the first `warmup` rows are excluded from package-level summaries. The raw backend object is retained, so its complete chain remains available for expert diagnosis.
+
+Warmup is not a magic number. Inspect trace behavior and adaptation information. If a parameter has not stabilized by the declared warmup, increase the run length or revise the model rather than merely hiding a longer prefix.
+
+# 42. Effective sample size
+
+Effective sample size translates autocorrelated MCMC output into an approximate amount of independent information. Small ESS for an important spatial parameter means posterior quantiles can be noisy even when a long chain was requested.
+
+When `coda` is available and a compatible sample matrix is exposed, the package records ESS as a secondary package-level diagnostic. Backend-native diagnostics remain authoritative because sample layouts and transformed parameters differ across engines.
+
+# 43. R-hat and why the wrapper is conservative
+
+A valid multi-chain potential scale reduction diagnostic requires aligned chains sampling the same parameterization. The package does not manufacture R-hat from incompatible backend objects. When a validated backend or external diagnostic workflow supplies R-hat, retain and report it. Otherwise, the package-level field remains unavailable rather than assigning a reassuring value.
+
+This follows the general package rule: unavailable evidence stays unavailable.
+
+# 44. NNGP neighbor count
+
+NNGP approximates spatial dependence by conditioning each location on a limited neighbor set. The number of neighbors therefore affects speed and approximation quality. A neighbor count of 10, 15, or 30 is not merely a tuning parameter like plot size in a figure.
+
+For consequential analyses, examine sensitivity to at least two plausible neighbor counts when computation permits. Compare treatment/genotype conclusions and predictions, not only runtime.
+
+# 45. Ordering in NNGP
+
+Nearest-neighbor process constructions can depend on the ordering used to build neighbor sets. `spNNGP` provides ordering controls. If an analysis changes from coordinate-based ordering to a custom or randomized ordering, record that choice. Reproducibility requires more than a random seed when the approximation graph itself changes.
+
+# 46. When NNGP is unnecessary
+
+A small trial with a few hundred regularly arranged plots may not benefit from an NNGP route. SPDE, AR1 × AR1, SpATS, or a full point-referenced model can be simpler to explain and easier to validate. NNGP is included because scale can become important in precision agriculture and very large point datasets, not because approximate large-data methods are automatically superior.
+
+# 47. PyMC cross-language validation
+
+The PyMC route intentionally requires a user-supplied `fit_function`. That function becomes part of the analysis provenance. It should document the PyMC model, covariance kernel, priors, coordinate scaling, sampler, warmup, draws, chains, seed, and returned posterior object.
+
+A cross-language benchmark is most valuable when it fits a mathematically matched model. Comparing an R Matérn model with a Python squared-exponential GP and calling the difference a backend discrepancy would be misleading.
+
+# 48. Posterior rank uncertainty
+
+If posterior genotype draws are available, ranking can be summarized across draws. Useful outputs include posterior rank distributions and top-k probabilities. These are conceptually analogous to the bootstrap rank stability outputs from 0.7.0 but arise from a different uncertainty distribution.
+
+When presenting both, label them clearly. Agreement strengthens the qualitative stability story; disagreement prompts investigation of priors, covariance assumptions, resampling mechanism, and estimand definitions.
+
+# 49. Posterior probability of superiority
+
+For two treatments A and B, a direct Bayesian target can be
+
+$$
+P(\mu_A-\mu_B > \delta \mid y),
+$$
+
+where $\delta$ is a scientifically meaningful margin. Using $\delta=0$ answers superiority on the model scale; a non-zero agronomic threshold can be more useful for decisions.
+
+The threshold should be chosen before examining which value makes one treatment look best.
+
+# 50. Prediction intervals and latent intervals
+
+A credible interval for the latent field at a location is narrower than a posterior predictive interval for a future observation when observation-level noise is present. Figures and tables should state which interval is shown.
+
+The same principle applies to genotype predictions: uncertainty in a latent genetic effect is not automatically the uncertainty of a future plot observation carrying that genotype.
+
+# 51. Prior-posterior overlap
+
+A useful sensitivity diagnostic is to compare prior and posterior scales for key hyperparameters. Strong overlap can mean the data contain limited information about that parameter. A posterior far from the prior can mean the data are informative, but can also reveal tension caused by model misspecification.
+
+No universal percentage of overlap is a pass/fail rule. Use the comparison to understand identification.
+
+# 52. Posterior calibration by simulation
+
+The developer-side validation for 0.8.0 should include simulated truths with known spatial range, variance, treatment effects and lattice correlations. Repeated datasets can evaluate posterior interval coverage and bias. This is especially important for the finite-grid AR1 × AR1 approximation, where grid resolution can influence calibration.
+
+These calibration experiments are intentionally developer-side and precomputed for documentation. They should not make routine package checks run MCMC or hundreds of INLA fits.
+
+# 53. Numerical cross-engine validation
+
+Where two backends can fit a matched Gaussian point-referenced model, compare posterior or predictive summaries under aligned covariance parameterizations and priors as closely as possible. Differences can arise from approximation, parameterization, or sampler error.
+
+A cross-engine discrepancy is useful evidence only after confirming that the models are mathematically matched.
+
+# 54. Reproducibility record for a Bayesian analysis
+
+A complete record should contain:
+
+```text
+agriFieldSpatial version
+backend and backend version
+canonical data hash
+formula and design roles
+coordinates and units
+response family/link
+prior definitions
+mesh or rho grid
+MCMC/NNGP controls
+seed/seed sequence
+failed grid cells or chains
+posterior diagnostic summary
+session information
+```
+
+The purpose of the `afs_bayes` object is to make this information difficult to lose between fitting and reporting.
+
+# 55. What should not be automated
+
+Release 0.8.0 deliberately does not automatically choose priors, choose between SPDE and AR1 × AR1, delete low-CPO observations, increase MCMC iterations until diagnostics look acceptable, or select a genotype based on an unlabelled posterior rule.
+
+Automation is appropriate for bookkeeping, validation, reproducible extraction, and capability checks. Scientific decisions remain explicit.
+
+# 56. A compact advanced workflow
+
+```{r eval=FALSE}
+# Design and baseline first.
+d <- afs_design(field, "rcbd", block="block", genotype="genotype",
+                fixed="block", random="genotype")
+base <- afs_fit_baseline(field, d)
+res <- afs_spatial_residuals(base)
+
+# Dependence-aware uncertainty from 0.7.0.
+rboot <- afs_rank_boot(base, B=999, seed=260801)
+
+# Bayesian continuous-space sensitivity.
+b <- afs_bayes_spde(
+  yield ~ factor(block), field_xy, d,
+  prior_range=c(20,.05), prior_sigma=c(5,.05),
+  genotype="random", seed=260801
+)
+
+# Report bootstrap and posterior results under separate labels.
+```
+
+This sequence keeps the experimental design visible while allowing two different uncertainty frameworks to inform the final interpretation.
+
+# 57. Final perspective
+
+The Bayesian layer is most useful when it adds an inferential capability that the previous releases do not provide: explicit prior knowledge, full latent-field uncertainty, direct posterior probabilities, or scalable posterior modeling for point-referenced data. Its value is reduced when it is used only to reproduce a frequentist significance decision with different terminology.
+
+The central discipline remains unchanged from release 0.1.0: understand the experimental unit and randomization first, model the scientific process second, diagnose the model, quantify uncertainty, and report the exact estimand together with the assumptions that make it meaningful.

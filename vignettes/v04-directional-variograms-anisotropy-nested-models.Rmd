@@ -1,0 +1,707 @@
+---
+title: "agriFieldSpatial: Directional Variograms, Anisotropy, and Nested Spatial Structure"
+author: "agriFieldSpatial development team"
+output: rmarkdown::html_vignette
+bibliography: references.bib
+vignette: >
+  %\VignetteIndexEntry{agriFieldSpatial: Directional Variograms, Anisotropy, and Nested Spatial Structure}
+  %\VignetteEngine{knitr::rmarkdown}
+  %\VignetteEncoding{UTF-8}
+---
+
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(collapse = TRUE, comment = "#>", eval = FALSE)
+```
+
+# 1. Why a separate anisotropy vignette exists
+
+A field can vary differently along crop rows than across them. Drainage, slope, irrigation, machinery traffic, wind exposure, soil-forming processes, plot geometry, and management history can generate direction-dependent spatial continuity. That observation is agronomically plausible, but it does not justify fitting an anisotropic covariance automatically.
+
+The `agriFieldSpatial` workflow first asks whether direction is scientifically and statistically identifiable. It then distinguishes **directional evidence**, **geometric anisotropy**, and **nested spatial structure**. These are related concepts, not synonyms.
+
+The main rule is:
+
+**establish the experimental baseline -> inspect directional support -> compare isotropy with plausible anisotropy -> retain uncertainty -> use only admissible models downstream.**
+
+This vignette extends the central tutorial and the 0.3.0 variography vignette. It focuses on decisions that are easy to hide inside an automatic variogram fit.
+
+# 2. Learning objectives
+
+After this vignette, the reader should be able to:
+
+1. explain why row/column orientation and geometric coordinates must remain distinct from blocking;
+2. construct directional empirical variograms with explicit angular tolerance;
+3. inspect pair support before interpreting directional differences;
+4. distinguish geometric anisotropy from an apparent directional difference caused by sparse pairs;
+5. interpret the package angle/ratio convention;
+6. compare isotropic and anisotropic covariance candidates without forcing anisotropy;
+7. understand when a nested variogram is scientifically plausible;
+8. keep nugget, short-range, and broad-scale components conceptually separate;
+9. recognize parameterization differences among backends;
+10. pass only kriging-admissible covariance structures to version 0.4.0 prediction functions.
+
+# 3. Start from a design-adjusted target
+
+```r
+library(agriFieldSpatial)
+
+data(afs_wheat_grid)
+
+wheat <- afs_data(
+  afs_wheat_grid,
+  response = "yield",
+  plot_id = "plot_id",
+  row = "row",
+  col = "col",
+  block = "block",
+  genotype = "genotype"
+)
+
+wd <- afs_design(
+  wheat,
+  type = "rcbd",
+  block = "block",
+  genotype = "genotype",
+  fixed = "genotype"
+)
+
+m0 <- afs_fit_classical(
+  yield ~ block + genotype,
+  wheat,
+  wd
+)
+```
+
+The directional analysis below is about the residual spatial process after the declared design effects have been represented. A directional variogram of raw yield can be useful for reconnaissance, but it can also reproduce treatment allocation, block layout, or genotype composition.
+
+# 4. Directional variograms are pair-selection procedures
+
+A directional variogram does not create new observations. It selects pairs whose separation vectors fall within an angular window around a requested direction.
+
+```r
+dv <- afs_variogram_directional(
+  m0,
+  alpha = c(0, 45, 90, 135),
+  tol.hor = 22.5,
+  cutoff = 8,
+  width = 1,
+  estimator = "matheron"
+)
+
+dv$direction_support
+```
+
+The first quantity to inspect is therefore not a fitted range. It is **pair support**.
+
+Two directions can appear different simply because one direction contains many short-distance pairs while another contains few pairs concentrated at long distances. The package retains the support table so that this problem remains visible.
+
+# 5. How to read directional support
+
+For each requested direction, ask:
+
+- How many plot pairs are available?
+- Are all lag classes represented?
+- Does one direction lack short-distance information?
+- Are missing plots disproportionately affecting one direction?
+- Does the angular tolerance cause substantial overlap between directions?
+- Is the coordinate system physically meaningful?
+
+A curve based on ten pairs should not be interpreted with the same confidence as one based on several hundred pairs.
+
+# 6. Angular tolerance is a scientific tuning decision
+
+A small tolerance gives cleaner direction classes but fewer pairs. A wide tolerance increases support but can blur directional differences.
+
+```r
+dv_narrow <- afs_variogram_directional(
+  m0,
+  alpha = c(0, 90),
+  tol.hor = 10,
+  cutoff = 8,
+  width = 1
+)
+
+dv_wide <- afs_variogram_directional(
+  m0,
+  alpha = c(0, 90),
+  tol.hor = 30,
+  cutoff = 8,
+  width = 1
+)
+```
+
+If the conclusion changes completely under small, defensible changes to `tol.hor`, the directional pattern is unstable. Report that instability rather than choosing the tolerance that produces the most visually distinct curves.
+
+# 7. Row-column orientation versus metric direction
+
+On a regular field grid, row and column indices can define a useful lattice geometry. On irregular trials or when plot spacing differs strongly between row and column directions, metric coordinates are preferable.
+
+A one-unit row increment and a one-unit column increment do not necessarily represent the same physical distance. If plot dimensions are known, preserve them in the field object and use a coordinate representation consistent with the scientific question.
+
+The package does not infer a block from a row, or a row from a block. Geometry and randomization remain separate.
+
+# 8. Geometric anisotropy
+
+Geometric anisotropy means that a single covariance shape can describe the process after distances are transformed by direction and scale.
+
+The package convention stores:
+
+- `angle`: orientation in degrees;
+- `ratio`: major-to-minor spatial range ratio, constrained to `ratio >= 1`.
+
+Conceptually, the native engine rotates coordinates and scales the minor-axis coordinate so that an anisotropic field becomes isotropic in transformed distance.
+
+```r
+a <- afs_anisotropy(
+  dv,
+  method = "directional"
+)
+
+a$selected
+```
+
+A ratio near one represents practical isotropy. Isotropy is a valid result, not a failed anisotropy analysis.
+
+# 9. Three anisotropy screens
+
+`afs_anisotropy()` supports complementary screens.
+
+## 9.1 Directional screen
+
+The directional screen summarizes differences in empirical continuity. It is fast and interpretable, but sensitive to lag support and empirical noise.
+
+```r
+a_dir <- afs_anisotropy(
+  dv,
+  method = "directional"
+)
+```
+
+## 9.2 Likelihood screen
+
+A likelihood grid asks whether transformed distances improve a residual Gaussian-process likelihood under a declared covariance family.
+
+```r
+a_lik <- afs_anisotropy(
+  m0,
+  method = "likelihood",
+  family = "exponential",
+  angles = seq(0, 150, by = 30),
+  ratios = c(1, 1.5, 2, 3, 4)
+)
+```
+
+The finite candidate grid is deliberate. It makes the search reproducible and prevents the screening step from masquerading as a highly precise continuous optimizer.
+
+## 9.3 Cross-validation screen
+
+A residual-GP CV screen asks whether anisotropy improves held-out prediction under the same covariance family.
+
+```r
+a_cv <- afs_anisotropy(
+  m0,
+  method = "cv",
+  family = "exponential",
+  angles = seq(0, 150, by = 30),
+  ratios = c(1, 1.5, 2, 3, 4)
+)
+```
+
+Likelihood and CV answer different questions. Agreement strengthens the case for anisotropy; disagreement should be retained as model uncertainty.
+
+# 10. Do not interpret an angle without field orientation
+
+An estimated angle is meaningful only relative to a documented coordinate system. A numerical angle without knowing where the field rows, slope direction, or north axis lie is incomplete metadata.
+
+For a publication, report:
+
+- coordinate system;
+- units;
+- orientation convention;
+- angle convention;
+- estimated or screened ratio;
+- method used to select it;
+- whether isotropy remained competitive.
+
+# 11. Anisotropy can be confounded with broad trend
+
+A directional difference can be generated by a deterministic gradient rather than by anisotropic covariance.
+
+Use the baseline and trend diagnostics first:
+
+```r
+afs_trend(m0)
+afs_residual_map(m0)
+```
+
+If a broad row or column trend remains, compare a defensible mean/trend specification before attributing every directional feature to covariance anisotropy.
+
+# 12. Anisotropy can also be confounded with design
+
+Suppose one genotype is concentrated in the northern part of a poorly randomized field. A raw directional variogram can then describe genotype allocation rather than environmental continuity.
+
+This is why the package prefers residual targets and why version 0.4.0 blocks raw-response kriging by default when experimental roles are declared.
+
+# 13. The covariance family still matters
+
+An anisotropy ratio is not independent of the covariance family. Exponential, spherical, Gaussian, Matérn, and stable models can imply different practical ranges and smoothness.
+
+```r
+vg <- afs_variogram(m0, n_lags = 8)
+
+cand <- afs_variogram_candidates(
+  vg,
+  families = c("exponential", "spherical", "gaussian", "matern", "stable"),
+  target = "kriging"
+)
+```
+
+The scientific comparison is therefore not simply “anisotropic versus isotropic.” It is a comparison among complete covariance specifications.
+
+# 14. Fit an anisotropic candidate explicitly
+
+```r
+vf <- afs_variogram_fit(
+  vg,
+  family = "exponential",
+  method = "ml",
+  anisotropy = list(angle = 30, ratio = 2),
+  backend = "native"
+)
+```
+
+The fitted object retains the anisotropy metadata. Prediction functions read the same convention, avoiding an undocumented conversion between fitting and kriging.
+
+# 15. Backend parameterizations are not assumed identical
+
+Different packages can use different definitions for range, anisotropy ratio, angle, and Matérn parameters. `agriFieldSpatial` does not treat two objects as scientifically equivalent merely because both are labelled “exponential” or “Matérn.”
+
+The package-level object stores the canonical family and parameters. Backend diagnostics retain native representations where needed. Cross-backend equivalence is a validation problem, not a naming problem.
+
+# 16. Nested spatial structure
+
+A field can contain more than one spatial scale. For example:
+
+- a short-range component caused by local soil patches;
+- a broad component caused by slope or drainage;
+- a nugget component caused by microscale variation and measurement error.
+
+A nested variogram provides a way to represent multiple structured scales.
+
+```r
+nested <- afs_variogram_nested(
+  components = c("exponential", "spherical"),
+  nugget = TRUE,
+  backend = "gstat"
+)
+
+nested
+```
+
+The specification is explicit. The native 0.3/0.4 engine does not pretend that two covariance components can be estimated reliably when that capability has not been validated.
+
+# 17. Why nested models are easy to overfit
+
+A nested model can reduce empirical SSE simply by adding flexibility. That does not prove that both spatial scales are identifiable.
+
+Check:
+
+1. whether both components have adequate pair support;
+2. whether estimated ranges are meaningfully separated;
+3. whether one partial sill collapses toward zero;
+4. whether parameters lie on boundaries;
+5. whether prediction improves;
+6. whether results are stable to reasonable lag choices;
+7. whether the biological interpretation is credible.
+
+A single simpler covariance may be preferable when two scales cannot be separated reliably.
+
+# 18. Nugget interpretation
+
+The nugget is not automatically “measurement error.” It can combine measurement error, microscale process variation, and unresolved spatial structure below plot spacing.
+
+For field experiments, the distinction matters because the latent spatial-process prediction and the prediction of a new residual observation have different variance targets. Version 0.4.0 exposes this through `target="spatial_process"` versus `target="residual"` in `afs_krige()`.
+
+# 19. Practical range should not be compared blindly
+
+Different covariance families define their range parameters differently. The number printed as `range` is not always the distance at which correlation becomes negligible.
+
+When comparing families, use the package registry and, where possible, a common practical-correlation definition rather than comparing raw range parameters directly.
+
+# 20. Model admissibility before prediction
+
+The variogram registry separates descriptive availability from covariance admissibility.
+
+```r
+fit_set <- afs_variogram_candidates(
+  target = "fit",
+  tier_max = 3,
+  include_expert = TRUE
+)
+
+krige_set <- afs_variogram_candidates(
+  target = "kriging",
+  tier_max = 3,
+  include_expert = TRUE
+)
+```
+
+An intrinsic or otherwise unsupported model can be useful for empirical description without being passed to ordinary covariance-based kriging.
+
+# 21. Rank complete candidates, not isolated range estimates
+
+```r
+fits <- afs_variogram_fit(
+  vg,
+  candidates = cand,
+  method = "ml",
+  backend = "native"
+)
+
+ranked <- afs_variogram_rank(
+  fits,
+  criteria = c("convergence", "cv_rmse", "aicc", "bic", "complexity"),
+  selection = "pareto"
+)
+
+ranked
+```
+
+A Pareto set is an appropriate outcome when candidates trade off likelihood, prediction, and complexity. Do not force a winner because one AICc differs in the third decimal place.
+
+# 22. Sensitivity to lag definition
+
+The empirical variogram is itself an estimator. Change in `cutoff`, `width`, or `n_lags` can alter fitted parameters.
+
+```r
+v1 <- afs_variogram(m0, cutoff = 8, width = 1)
+v2 <- afs_variogram(m0, cutoff = 10, width = 1.25)
+```
+
+If the preferred family or anisotropy direction changes materially, that information belongs in the uncertainty discussion.
+
+# 23. Missing plots and directional imbalance
+
+Missing cells do not merely reduce sample size. They change the spatial pair graph. In augmented or damaged trials, one direction can lose many short-distance pairs.
+
+Use `afs_layout()`, `afs_validate()`, and the directional support tables together. A directional variogram should be interpreted in the context of the actual realized field geometry, not the intended complete rectangle.
+
+# 24. An integrated anisotropy workflow
+
+```r
+# 1. canonical field and design
+wheat <- afs_data(
+  afs_wheat_grid, "yield", "plot_id",
+  row="row", col="col", block="block", genotype="genotype"
+)
+wd <- afs_design(wheat, "rcbd", block="block", genotype="genotype", fixed="genotype")
+
+# 2. design-aware baseline
+m0 <- afs_fit_classical(yield ~ block + genotype, wheat, wd)
+
+# 3. inspect residual geometry
+afs_residual_map(m0)
+afs_trend(m0)
+
+# 4. empirical and directional variograms
+vg <- afs_variogram(m0, n_lags=8)
+dv <- afs_variogram_directional(m0, alpha=c(0,45,90,135), tol.hor=22.5)
+
+# 5. anisotropy screen
+a <- afs_anisotropy(dv, method="directional")
+
+# 6. build kriging-admissible candidates
+cand <- afs_variogram_candidates(vg, target="kriging")
+
+# 7. fit candidates and keep uncertainty
+fits <- afs_variogram_fit(vg, candidates=cand, method="wls", backend="native")
+vr <- afs_variogram_rank(fits)
+```
+
+The workflow can legitimately conclude that isotropy is adequate or that several covariance families remain equivalent.
+
+# 25. Handoff to 0.4.0 kriging
+
+Once a fitted candidate is converged and admissible, prediction is a separate decision.
+
+```r
+vf <- fits[[vr$selected[[1L]]]]
+
+pred <- afs_krige(
+  m0,
+  vf,
+  newdata = data.frame(row=c(3.5, 7.5), col=c(4.5, 10.5)),
+  target = "spatial_process",
+  backend = "native"
+)
+
+pred
+```
+
+The selected variogram does not authorize raw-response correction. The prediction target still has to be declared.
+
+# 26. Common mistakes
+
+## 26.1 Reading anisotropy from one noisy directional curve
+
+Inspect pair support and sensitivity first.
+
+## 26.2 Reporting an angle without coordinate orientation
+
+An angle without a coordinate convention is not reproducible.
+
+## 26.3 Calling all direction dependence geometric anisotropy
+
+Trend, zonal differences, irregular support, and design confounding are alternatives.
+
+## 26.4 Fitting a nested model because it lowers SSE
+
+Additional components need identifiable scales and scientific interpretation.
+
+## 26.5 Comparing raw range parameters across covariance families
+
+Use a common practical-correlation interpretation.
+
+## 26.6 Passing every empirical model to kriging
+
+Use the target-aware admissibility registry.
+
+# 27. Minimum reporting checklist
+
+- [ ] experimental/design mean structure used before variography;
+- [ ] coordinate system and units;
+- [ ] field orientation;
+- [ ] empirical estimator;
+- [ ] cutoff, width, and lag rule;
+- [ ] directions and angular tolerance;
+- [ ] pair support by direction;
+- [ ] isotropic candidate retained during screening;
+- [ ] anisotropy angle/ratio convention;
+- [ ] covariance family and parameterization;
+- [ ] nested components, if used;
+- [ ] convergence/boundary diagnostics;
+- [ ] candidate ranking rule;
+- [ ] sensitivity to lag/direction choices;
+- [ ] admissibility for downstream kriging;
+- [ ] package/backend versions.
+
+
+# 29. Geometric versus zonal anisotropy
+
+Geometric anisotropy changes the effective distance scale by direction while retaining a common sill after transformation. Zonal anisotropy is different: the limiting semivariance can differ by direction. A simple rotate-and-rescale transformation cannot reproduce genuinely different directional sills.
+
+In a field trial, an apparent zonal pattern may also arise from heterogeneous residual variance, management zones, or a direction-specific deterministic trend. Therefore, if directional variograms approach visibly different plateaus, do not force the result into a geometric ratio merely because the software accepts an angle and ratio.
+
+Version 0.3/0.4 treats the automatic anisotropy screen as geometric. Zonal or nonstationary alternatives belong to expert diagnosis and later model portfolios. The scientifically appropriate conclusion may be that a stationary geometric-anisotropy model is inadequate.
+
+# 30. Directional estimator choice
+
+The Matheron estimator gives the familiar half mean squared difference. It is efficient under approximately Gaussian behavior but can be sensitive to extreme pair differences. The Cressie-Hawkins estimator downweights the influence of extreme differences through a transformed finite-sample expression.
+
+```r
+dv_m <- afs_variogram_directional(
+  m0, alpha=c(0,45,90,135), tol.hor=22.5,
+  estimator="matheron"
+)
+
+dv_c <- afs_variogram_directional(
+  m0, alpha=c(0,45,90,135), tol.hor=22.5,
+  estimator="cressie"
+)
+```
+
+If an anisotropy conclusion appears only under one estimator, investigate influential pair differences and plot-level provenance. The robust estimator is a sensitivity tool, not a license to ignore unusual observations.
+
+# 31. The directional semivariogram in notation
+
+For a direction class centered on angle \(\alpha\), the empirical Matheron semivariogram at lag class \(h\) can be written conceptually as
+
+\[
+\widehat{\gamma}_{\alpha}(h)
+= \frac{1}{2N_{\alpha}(h)}
+  \sum_{(i,j)\in P_{\alpha}(h)}
+  \{z(s_i)-z(s_j)\}^2,
+\]
+
+where \(P_{\alpha}(h)\) is the set of pairs satisfying both the lag-distance rule and the angular tolerance, and \(N_{\alpha}(h)\) is the number of such pairs. The equation makes the support problem explicit: changing angular tolerance changes the pair set and therefore the estimator.
+
+The package retains pair counts and pair identities so that a directional curve is never interpreted without knowing what contributed to it.
+
+# 32. Effective distance under geometric anisotropy
+
+The native convention can be understood as transforming a displacement vector before evaluating an isotropic covariance. If \(R(\theta)\) rotates coordinates and \(r\ge 1\) is the declared major-to-minor range ratio, the transformed displacement is conceptually
+
+\[
+\Delta s^{*}
+= D(r) R(\theta) \Delta s,
+\]
+
+where the minor-axis coordinate is multiplied by \(r\). The isotropic covariance is then evaluated at \(\lVert\Delta s^{*}\rVert\).
+
+This convention is why a unit displacement along the minor direction becomes effectively farther apart than the same displacement along the major direction. It is also why backend conversions must be verified: another package may store the reciprocal ratio or measure the angle from a different axis.
+
+# 33. A practical anisotropy sensitivity table
+
+For a report, a compact sensitivity table can be more informative than a single ellipse. Record, for each candidate angle/ratio:
+
+| candidate | family | angle | ratio | criterion | convergence | interpretation |
+|---|---|---:|---:|---:|---|---|
+| isotropic | exponential | 0 | 1 | ... | ... | reference |
+| A | exponential | 30 | 2 | ... | ... | moderate directional continuity |
+| B | exponential | 30 | 3 | ... | ... | stronger scaling |
+| C | exponential | 60 | 2 | ... | ... | alternative orientation |
+
+The actual values should come from the fitted object. The table is not a template for manufacturing a result; it is a reporting structure that keeps isotropy and competing directions visible.
+
+# 34. Nested models and identifiability
+
+Suppose a model contains nugget \(\tau^2\), a short-range component with partial sill \(\sigma_1^2\) and range \(\phi_1\), and a broad component with \(\sigma_2^2\) and range \(\phi_2\). The semivariogram can be written schematically as
+
+\[
+\gamma(h)=\tau^2+
+\sigma_1^2\{1-\rho_1(h;\phi_1)\}+
+\sigma_2^2\{1-\rho_2(h;\phi_2)\}.
+\]
+
+The mathematical form does not guarantee that all five quantities are estimable from one field. If \(\phi_1\) and \(\phi_2\) are similar, or if the field is too small to observe the broad plateau, different parameter combinations can produce nearly indistinguishable curves.
+
+This is why a nested fit must be evaluated for boundary components, range separation, likelihood/SSE profile, predictive behavior, and sensitivity to lag definitions.
+
+# 35. Short-range structure versus nugget
+
+Plot spacing places a lower bound on what the experiment can resolve spatially. A structured component whose range is much smaller than the nearest-plot distance can be nearly indistinguishable from nugget variation.
+
+Do not assign a biological story to a tiny estimated range without checking the realized distance distribution. The package pair cloud is useful here:
+
+```r
+cloud <- afs_variogram_cloud(m0)
+summary(cloud$pairs$distance)
+```
+
+If no observations exist at the distance scale where the model changes rapidly, the corresponding range is extrapolated from the covariance shape rather than directly supported by pairs.
+
+# 36. Broad-scale structure and finite field extent
+
+The opposite problem occurs when the estimated range is comparable with or larger than the field diameter. Then the empirical variogram may never approach a plateau. Sill and range can trade off strongly, and covariance families can become hard to distinguish.
+
+A boundary or weakly identified long range should be reported. It may indicate a broad trend that belongs in the mean model, a truly long-range process, or insufficient field extent to separate the two.
+
+# 37. Cross-backend parameterization audit
+
+Before declaring parity between native, `gstat`, and `geoR` fits, create a small audit table with:
+
+- package family name;
+- backend family code;
+- nugget definition;
+- partial versus total sill convention;
+- range parameter definition;
+- Matérn smoothness symbol and scaling;
+- angle origin and direction;
+- anisotropy ratio convention;
+- likelihood method;
+- coordinate units.
+
+The same printed word “range” can represent different mathematical parameters. Prediction parity should therefore be checked through covariance values or predictions at fixed distances, not only by comparing parameter labels.
+
+# 38. A worked diagnostic sequence for a row-oriented field
+
+Consider a trial where residual maps show elongated patches along crop rows. A defensible sequence is:
+
+1. verify that row direction is documented physically;
+2. inspect residual trend to exclude a simple row gradient;
+3. compute 0/90-degree variograms with a narrow tolerance;
+4. inspect pair counts at matched lag distances;
+5. repeat with a moderately wider tolerance;
+6. compare Matheron and Cressie-Hawkins estimates;
+7. retain isotropy in the candidate grid;
+8. compare an exponential isotropic model with plausible angle/ratio candidates;
+9. repeat for one alternative covariance family;
+10. carry all practically equivalent models to the 0.4.0 CV stage.
+
+This workflow deliberately resists the temptation to estimate a highly precise angle from one noisy empirical plot.
+
+# 39. When not to model anisotropy
+
+Retain an isotropic covariance when directional evidence is weak, pair support is inadequate, the estimated ratio is close to one, candidate direction changes under reasonable tolerance choices, anisotropy does not improve comparable likelihood/prediction, or the apparent pattern is explained by a defensible mean trend.
+
+An isotropic model can be scientifically better because it is simpler and more stable, not because anisotropy was unavailable.
+
+# 40. Handoff checklist for kriging
+
+Before `afs_krige()` receives an anisotropic or nested model, confirm:
+
+- the fitted object converged;
+- the family is covariance/kriging-admissible;
+- the angle/ratio convention is known;
+- covariance parameters are on the intended coordinate scale;
+- the prediction target is residual/latent unless an explicit response rationale exists;
+- nested models are backed by a validated engine;
+- prediction locations use the same coordinate system;
+- any extrapolation is intentional;
+- model-selection uncertainty is retained when several candidates remain plausible.
+
+The 0.4.0 prediction layer adds new evidence. It does not erase uncertainty accumulated during variography.
+
+
+# 41. Agronomic example: slope-driven broad structure
+
+Imagine a grain trial installed on a gentle slope. The residual map shows broad bands approximately perpendicular to the slope, while the directional variograms suggest longer continuity along the contour than downslope.
+
+Before calling this anisotropy, inspect whether elevation or a documented topographic covariate belongs in the mean structure. If a simple elevation term removes most of the directional difference, the pattern was primarily deterministic trend. If substantial direction-dependent covariance remains after that adjustment, an anisotropic residual model becomes more defensible.
+
+A reproducible analysis would retain both models: the baseline plus topographic mean, and the same mean plus anisotropic covariance. The report should compare fixed-effect conclusions, covariance diagnostics, and prediction behavior rather than selecting the model from a directional plot alone.
+
+# 42. Agronomic example: irrigation-direction continuity
+
+In an irrigated field, water delivery can generate stronger continuity along lateral lines than across them. Here the direction has an explicit management interpretation. The analyst should document line orientation, spacing, pressure zones, and whether treatment allocation was randomized independently of that direction.
+
+Directional pair support should be compared at distances that correspond to the irrigation geometry. If the estimated anisotropy axis aligns with the irrigation system and remains stable across reasonable lag/tolerance settings, the mechanistic interpretation gains credibility. If the direction changes strongly when one damaged lateral or one missing row is removed, the evidence is weaker than the fitted ratio alone suggests.
+
+# 43. Agronomic example: two spatial scales in breeding nurseries
+
+A breeding nursery can exhibit short-range heterogeneity from local soil patches and a broader gradient from drainage or historical management. A nested model can represent both scales, but the design often contains many genotypes with limited replication. Raw genotype differences must therefore be removed or modeled before interpreting the two spatial scales.
+
+A useful diagnostic sequence is to compare the empirical variogram of design-adjusted residuals with one-component fits, then inspect whether a second component has a distinct range and non-negligible partial sill. Prediction or later mixed-model precision should improve enough to justify the extra component. If the second component repeatedly collapses to zero or a boundary, retain the simpler model.
+
+# 44. Pair-cloud inspection for unusual directional influence
+
+Aggregated directional bins can conceal one or two extreme pairs. Use the pair cloud when a directional bin changes abruptly:
+
+```r
+cl <- afs_variogram_cloud(m0)
+head(cl$pairs)
+```
+
+Because stable plot IDs are retained, an unusual pair can be traced back to the original plots. The appropriate response is a provenance check: harvest error, border damage, missing neighbor, localized pest damage, sensor issue, or a legitimate field patch. The package philosophy does not delete either plot automatically.
+
+If the observation is valid, the large pair difference is part of the field process and should inform sensitivity analysis. If a documented data error is corrected, rebuild the canonical state and every downstream variogram object so hashes and provenance remain consistent.
+
+# 45. Reporting anisotropy uncertainty without overprecision
+
+An estimated direction of 31.7 degrees can look precise even when the search was performed on a coarse or noisy likelihood surface. Report precision only when it is actually supported. For screening grids, it is often clearer to state that the preferred orientation was around 30 degrees and that neighboring directions were practically similar.
+
+Likewise, a ratio of 2.1 should not be interpreted as evidence that continuity is exactly 2.1 times longer in one direction unless the covariance parameterization, practical-range definition, and uncertainty support that statement. The package stores the ratio to reproduce calculations; the manuscript should communicate the level of precision justified by the data.
+
+# 46. What bootstrap will add later
+
+The 0.3/0.4 layer can compare candidate directions and covariance models, but it does not yet provide full resampling uncertainty for anisotropy. The later bootstrap layer will be able to repeat variogram/anisotropy selection across resampled or simulated field realizations.
+
+That will make questions such as these explicit:
+
+- how often is isotropy selected?
+- how often does the preferred direction remain within the same sector?
+- how variable is the range ratio?
+- how often does a nested second component collapse?
+- how stable are prediction and treatment conclusions across covariance choices?
+
+Until that layer is implemented and validated, do not present the current screening ratio as if it already includes resampling uncertainty.
+
+# 47. Final perspective
+
+Directional variography is most useful when it clarifies the geometry of residual environmental variation without obscuring the experiment. The analyst should be able to explain why a direction was investigated, how many pairs supported it, whether isotropy remained plausible, and how the chosen parameterization connects to prediction.
+
+In `agriFieldSpatial`, anisotropy is therefore not a decorative ellipse and a nested variogram is not a license to add components. Both are explicit scientific specifications that must survive support, identifiability, sensitivity, and downstream admissibility checks.
+
+The next focused vignette uses those fitted covariance structures for guarded point, surface, block, regression, and multivariable kriging.
+
+# References

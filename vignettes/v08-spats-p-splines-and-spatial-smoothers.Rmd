@@ -1,0 +1,522 @@
+---
+title: "SpATS, Two-Dimensional P-Splines, and Spatial Field Surfaces"
+output: rmarkdown::html_vignette
+vignette: >
+  %\VignetteIndexEntry{SpATS, Two-Dimensional P-Splines, and Spatial Field Surfaces}
+  %\VignetteEngine{knitr::rmarkdown}
+  %\VignetteEncoding{UTF-8}
+bibliography: references.bib
+---
+
+> **Release:** `agriFieldSpatial` 0.5.0  
+> **Backend:** optional `SpATS`; no automatic installation.  
+> **Purpose:** fit and interpret design-aware two-dimensional P-spline field surfaces while preserving genotype/design effects.
+
+# 1. Why P-splines are a separate field-model family
+
+A field can vary smoothly because of fertility, water redistribution, elevation, management passes, or other environmental processes. A row/column random effect treats spatial bands as discrete exchangeable levels. AR1×AR1 imposes a stationary separable correlation. A two-dimensional P-spline takes a different view: broad spatial variation is represented as a smooth surface whose complexity is estimated from the data.
+
+`SpATS` is specifically designed for spatial analysis of field trials using two-dimensional P-splines [@RodriguezAlvarez2018]. `agriFieldSpatial` 0.5.0 does not reimplement that estimator. It provides an agronomic contract around it: declared field geometry, explicit genotype role, design preservation, retained backend diagnostics, spatial-trend extraction, and effective-dimension summaries.
+
+# 2. Learning objectives
+
+The reader should be able to:
+
+1. distinguish P-spline smoothing from kriging and AR1×AR1 correlation;
+2. construct a SpATS fit only after field/design semantics are valid;
+3. choose fixed versus random genotype intentionally;
+4. understand SAP and PSANOVA as different spatial parameterizations;
+5. interpret `nseg`, spline degree, and nested-basis controls as model settings rather than visual-resolution controls;
+6. extract the fitted field trend without resmoothing raw data;
+7. use effective dimension as a backend-defined complexity summary;
+8. recognize spatial-treatment confounding;
+9. avoid choosing a smoother because the surface looks visually convincing;
+10. preserve all settings needed to reproduce the analysis.
+
+# 3. Functions
+
+| Function | Purpose |
+|---|---|
+| `afs_fit_spats()` | fit SAP/PSANOVA SpATS field model |
+| `afs_spatial_trend()` | extract fitted spatial components |
+| `afs_effective_dimension()` | report backend effective/nominal dimensions |
+| `afs_residual_map()` | map fitted residuals |
+| `afs_moran()` | check residual neighborhood association |
+
+# 4. Field and design first
+
+```r
+library(agriFieldSpatial)
+data(afs_wheat_grid)
+
+wheat <- afs_data(
+  afs_wheat_grid,
+  response = "yield",
+  plot_id = "plot_id",
+  row = "row",
+  col = "col",
+  block = "block",
+  genotype = "genotype"
+)
+
+design <- afs_design(
+  wheat,
+  type = "rcbd",
+  block = "block",
+  genotype = "genotype",
+  fixed = "genotype",
+  random = "block"
+)
+```
+
+The row/column variables must be numeric because the P-spline basis is constructed over a numerical spatial domain. Factor labels that merely happen to sort as numbers are not accepted as a substitute for explicit coordinates.
+
+# 5. Fit a PSANOVA surface
+
+```r
+if (requireNamespace("SpATS", quietly = TRUE)) {
+  ps <- afs_fit_spats(
+    response = "yield",
+    genotype = "genotype",
+    data = wheat,
+    design = design,
+    row = "row",
+    col = "col",
+    genotype_as_random = FALSE,
+    spatial = "PSANOVA",
+    nseg = c(6, 9),
+    degree = 3,
+    nest_div = 2
+  )
+}
+```
+
+The fixed genotype choice matches the declared scientific role. Blocks declared random in `AfsDesign` are retained in the SpATS random structure unless the user supplies an explicit compatible alternative.
+
+# 6. Fit an SAP surface
+
+```r
+if (requireNamespace("SpATS", quietly = TRUE)) {
+  sap <- afs_fit_spats(
+    "yield", "genotype",
+    wheat, design,
+    spatial = "SAP",
+    nseg = c(6, 9)
+  )
+}
+```
+
+SAP and PSANOVA are not simply two plotting styles. They correspond to different representations of the two-dimensional smooth. They should be compared only with attention to the underlying decomposition, convergence, effective complexity, and scientific goal.
+
+# 7. Genotype fixed versus random
+
+Breeding experiments often require two inferential perspectives.
+
+**Fixed genotype.** The goal is comparison among the particular entries in the trial. Estimates behave as BLUE-type treatment contrasts under the fitted model.
+
+**Random genotype.** The entries represent a population and shrinkage/prediction is scientifically relevant. SpATS can fit genotype as random, and its generalized precision/heredity-related outputs become meaningful in that context.
+
+Version 0.5.0 exposes the role through `genotype_as_random` but does not yet consolidate BLUE/BLUP/PEV/heredity metrics across engines. That cross-engine layer belongs to 0.6.0.
+
+```r
+if (requireNamespace("SpATS", quietly = TRUE)) {
+  ps_random_g <- afs_fit_spats(
+    "yield", "genotype",
+    wheat, design,
+    genotype_as_random = TRUE,
+    spatial = "PSANOVA"
+  )
+}
+```
+
+If the `AfsDesign` policy contradicts the requested genotype role, the conflict must be resolved explicitly rather than hidden in backend syntax.
+
+# 8. Extract the fitted spatial trend
+
+A common mistake is to fit a spatial model and then apply a second smoother to the raw observations for presentation. That figure no longer represents the fitted model.
+
+`afs_spatial_trend()` extracts the fitted SpATS surface:
+
+```r
+if (exists("ps")) {
+  trend <- afs_spatial_trend(
+    ps,
+    grid = c(60, 90),
+    component = "total"
+  )
+  trend
+}
+```
+
+The extraction retains predicted row/column coordinates and the fitted component. When a component-specific decomposition is supported, `component = "smooth"`, `"row"`, or `"col"` can be requested. Unsupported decompositions are not imputed from a different engine.
+
+# 9. Effective dimension
+
+Smoothing complexity is not adequately summarized by counting nominal spline coefficients. Penalization can reduce the effective contribution of a component. SpATS reports effective-dimension information, and `agriFieldSpatial` exposes it directly:
+
+```r
+if (exists("ps")) {
+  ed <- afs_effective_dimension(ps)
+  ed
+}
+```
+
+When `standardized = TRUE`, the wrapper can add the ratio of effective to nominal dimension where the backend provides both quantities.
+
+Interpretation is comparative and structural. A larger effective dimension means the fitted component is using more flexibility, not that it is scientifically better. Effective dimension is not made comparable by fiat with an AR1 correlation coefficient or a Matérn range.
+
+# 10. Spline segmentation is not map resolution
+
+`nseg` controls the basis segmentation used by the fitted spatial model. The `grid` passed later to `afs_spatial_trend()` controls where an already-fitted surface is evaluated. These are different operations.
+
+Increasing map resolution after fitting does not increase model complexity. Increasing `nseg` can change the model and therefore requires renewed diagnostics.
+
+# 11. Degree and nested basis
+
+The spline degree determines the polynomial degree of basis functions. The nested-basis division controls part of the computational representation used by SpATS. These parameters should be reported because they affect the fitted spatial component.
+
+Default values are useful starting points, not universal agronomic constants. Extremely small trials cannot support the same smooth complexity as large breeding grids.
+
+# 12. Spatial confounding
+
+A smooth surface can absorb variation aligned with treatment allocation. Suppose high-yielding genotypes happen to occupy one corner because of a nonrandom fieldbook error. A flexible spatial surface can explain part of the same pattern as environment.
+
+The correct response is not to prefer whichever model reduces residual variance most. Inspect:
+
+1. treatment/genotype allocation map;
+2. block/randomization structure;
+3. fitted spatial surface;
+4. genotype estimates;
+5. residual field;
+6. support/replication of each genotype across the field.
+
+`afs_validate()` and earlier spatial-confounding screens remain relevant after a more advanced model has been fitted.
+
+# 13. Three agronomic scenarios
+
+## 13.1 Large wheat breeding trial
+
+A 12×18 grid may exhibit broad fertility variation plus smaller local noise. Fit blocks and genotype jointly with PSANOVA, extract the smooth field trend, and map residuals. A smooth pattern spanning several blocks can be represented without forcing a single geometric correlation range.
+
+## 13.2 Irrigated vegetable trial
+
+Water distribution can create a gradual gradient in two directions. A P-spline is scientifically plausible if the process is broad and smooth. If local association instead decays sharply by distance, a Matérn/geostatistical covariance may be a more interpretable candidate.
+
+## 13.3 Augmented soybean trial
+
+Checks may be systematically replicated while new entries occur once. Spatial smoothing can borrow environmental information, but genotype estimability and check structure must be retained. A visually smooth surface does not solve lack of replication for every inferential target.
+
+# 14. Diagnostics after SpATS
+
+```r
+if (exists("ps")) {
+  afs_residual_map(ps, wheat)
+  afs_moran(ps, method = "rook", permutations = 999, seed = 260831)
+}
+```
+
+Questions to ask:
+
+- Is broad structure removed from the residual map?
+- Are localized patches still visible?
+- Are residuals concentrated at field edges?
+- Does the fitted surface track treatment allocation suspiciously?
+- Are effective dimensions plausible for the trial size?
+- Did genotype estimates change substantially relative to the baseline?
+- Did the backend report convergence warnings?
+
+# 15. P-splines versus kriging
+
+Kriging begins from a covariance/variogram model and predicts a stochastic spatial process. P-splines represent spatial trend through penalized basis functions. Both can produce smooth maps, but the inferential objects and uncertainty mechanisms differ.
+
+A map alone cannot tell which model is more defensible. Version 0.6.0 will compare candidate paradigms using compatible metrics rather than comparing visual smoothness.
+
+# 16. P-splines versus AR1 x AR1
+
+AR1×AR1 encodes a stationary separable correlation that decays geometrically by lattice lag. P-splines encode a smooth field surface with data-driven effective complexity. In fields with a broad nonstationary gradient, P-splines may represent the visible structure more naturally. In a regular lattice dominated by local separable correlation, AR1×AR1 may be more parsimonious.
+
+Neither statement is a selection rule. The design and residual evidence decide which candidates deserve fitting.
+
+# 17. P-splines versus SPDE
+
+SPDE represents a continuous-space Matérn field and therefore has interpretable distance-based range and variance parameters under a specified prior model. P-splines do not require a stationary Matérn covariance. Conversely, P-splines can be attractive for broad field trend without committing to a stochastic stationary covariance family.
+
+Metric coordinates, scientific goals, and trial geometry should determine whether both enter the candidate portfolio.
+
+# 18. Backend retention
+
+The wrapper stores the SpATS object rather than flattening it into a generic table. This allows advanced users to inspect backend-specific objects while standard package operations extract common scientific components.
+
+At minimum retain:
+
+- package/backend version;
+- spatial form SAP/PSANOVA;
+- `nseg`, degree, nested division;
+- genotype role;
+- fixed/random design formulas;
+- convergence information;
+- variance components;
+- effective dimensions;
+- fitted residuals;
+- field/data hashes.
+
+# 19. What `afs_effective_dimension()` refuses to do
+
+It does not calculate an invented effective dimension for an AR1, kriging, or INLA model merely to populate a common column. Cross-engine complexity must be based on scientifically meaningful quantities. An unavailable metric is preferable to a false equivalence.
+
+# 20. Model choice in 0.5.0
+
+The release provides fitting and diagnostics, not an automatic portfolio winner. It is acceptable to fit:
+
+```r
+# baseline
+# row/column
+# AR1 x AR1
+# SpATS
+# continuous-space likelihood model
+```
+
+and stop at a documented comparison discussion. Automatic ranking, precision gain, PEV/SED and genotype-rank stability begin in 0.6.0 because those metrics require cross-engine harmonization.
+
+# 21. Reporting template
+
+A methods section should state:
+
+- trial design and experimental unit;
+- genotype fixed/random role;
+- numeric spatial coordinates and units/index semantics;
+- SpATS spatial representation;
+- basis settings (`nseg`, degree, nested division);
+- additional fixed/random terms;
+- fitting software and version;
+- extracted effective dimensions;
+- residual spatial diagnostics;
+- any convergence or confounding concern.
+
+A results section should interpret the estimated genotype/treatment effects and spatial pattern without claiming that the field surface is a measured soil or management variable unless independent data establish that mechanism.
+
+# 22. Common mistakes
+
+**Smoothing raw yield first and analyzing corrected values later.** Fit the design and spatial surface jointly.
+
+**Using factor row labels as coordinates.** The spatial basis requires numeric geometry.
+
+**Changing `nseg` until the map looks attractive.** Basis complexity needs a reproducible scientific rule and diagnostics.
+
+**Reporting only the surface.** Treatment/genotype estimates and uncertainty are the scientific target in most trials.
+
+**Calling effective dimension a p-value or variance explained.** It is a complexity measure under the fitted smoother.
+
+**Assuming P-splines are always better than covariance models.** They express a different spatial hypothesis.
+
+# 23. Classroom workflow
+
+1. Draw the raw fieldbook.
+2. Fit the design-aware baseline.
+3. Map baseline residuals.
+4. Fit PSANOVA.
+5. Extract the fitted trend.
+6. Inspect effective dimensions.
+7. Re-map residuals.
+8. Compare genotype estimates descriptively.
+9. Fit AR1×AR1 as an alternative hypothesis.
+10. Discuss which assumptions match the field process.
+
+# 24. Reproducibility checklist
+
+- [ ] Coordinates numeric and documented.
+- [ ] Experimental design valid before fitting.
+- [ ] Genotype role explicit.
+- [ ] Blocks/random effects retained.
+- [ ] SAP/PSANOVA choice reported.
+- [ ] `nseg`, degree, nested division retained.
+- [ ] Backend availability checked.
+- [ ] Spatial trend extracted from the fit, not resmoothed.
+- [ ] Effective dimensions retained as backend quantities.
+- [ ] Residual spatial pattern checked.
+- [ ] Spatial-treatment confounding considered.
+- [ ] No automatic precision-gain claim made in 0.5.0.
+
+# 25. Compact starter script
+
+```r
+library(agriFieldSpatial)
+data(afs_wheat_grid)
+
+wheat <- afs_data(
+  afs_wheat_grid, "yield", "plot_id",
+  row = "row", col = "col",
+  block = "block", genotype = "genotype"
+)
+
+design <- afs_design(
+  wheat, "rcbd",
+  block = "block", genotype = "genotype",
+  fixed = "genotype", random = "block"
+)
+
+if (requireNamespace("SpATS", quietly = TRUE)) {
+  model <- afs_fit_spats(
+    "yield", "genotype",
+    wheat, design,
+    spatial = "PSANOVA",
+    nseg = c(6, 9)
+  )
+
+  surface <- afs_spatial_trend(model, grid = c(60, 90))
+  complexity <- afs_effective_dimension(model)
+  residuals <- afs_residual_map(model, wheat)
+
+  model
+  surface
+  complexity
+  residuals
+}
+```
+
+# Final perspective
+
+The role of SpATS in `agriFieldSpatial` is not to provide a visually pleasing correction. It provides one defensible joint model for treatment/genotype effects and smooth field heterogeneity. Version 0.5.0 keeps its mathematical and computational identity visible, extracts only quantities the backend actually defines, and preserves the design so that the spatial surface cannot silently become a substitute for randomization.
+
+
+## Release continuity note
+
+Later comparison, bootstrap, and simulation modules treat the SpATS fit as a specific smoother-based field model, not as a generic synonym for spatial correction. Spline settings and effective dimension remain part of the audit trail.
+
+# Appendix A. Detailed P-spline workflow notes
+
+## A.1 A smoother is part of the model
+
+The two-dimensional surface is estimated simultaneously with the declared mean and random effects. This is fundamentally different from computing a smoothed heatmap and subtracting it from the observations before analysis. Joint fitting propagates the competition between spatial and genotype/design components through the fitted model rather than treating the correction as known.
+
+## A.2 SAP and PSANOVA in teaching
+
+For students, a useful conceptual distinction is to show that both approaches produce penalized two-dimensional smooths but decompose and parameterize the surface differently. The lesson should not reduce to memorizing which option gives a smaller information criterion. Instead, inspect the backend model specification, effective dimensions, fitted surface, and residuals.
+
+## A.3 Coordinate scale
+
+P-splines use the numerical coordinate domain. If row numbers and column numbers have different physical spacing, index-space smoothing can imply a geometry different from metre-space smoothing. In many field-trial applications row/column coordinates are used intentionally because the smoother is tied to the field lattice. If physical anisotropy matters, document plot dimensions and consider scaling coordinates or comparing a metric covariance model.
+
+## A.4 Basis support near field edges
+
+Boundary regions generally have less neighboring support than central regions. A smooth surface may therefore behave differently near edges, especially when observations are sparse. Inspect edge residuals and avoid extrapolating the fitted trend beyond the supported field merely because a plotting grid can be generated there.
+
+## A.5 Choosing `nseg`
+
+The number of segments controls the nominal basis resolution. Too few segments can prevent the smoother from representing broad but nontrivial field structure. Excessively many segments increase nominal dimension and computational burden, relying heavily on the penalty to regularize. A stable workflow uses values appropriate for the field dimensions, checks effective dimensions, and performs sensitivity analysis when conclusions depend on this choice.
+
+## A.6 Effective versus nominal dimensions
+
+Nominal dimension describes the size of the basis representation; effective dimension describes how much flexibility remains after penalization. When the effective dimension is much smaller than nominal, the penalty strongly smooths the component. When they are closer, the component uses more available flexibility. This is not directly a percentage of variance explained and should not be reported as such.
+
+## A.7 Decomposition of field structure
+
+PSANOVA can separate components associated with main directional trends and interaction-like smooth structure. `afs_spatial_trend()` exposes only components that are actually available from the backend. If the backend does not define an exact component under the fitted parameterization, the wrapper should return an unsupported-condition message rather than re-estimate a replacement smoother.
+
+## A.8 Genotype distribution across the field
+
+Spatial smoothing is most defensible when genotype replication and randomization distribute entries sufficiently across spatial gradients. If one genotype occupies only a compact corner, its mean can be partially confounded with the local surface. No amount of smoothing can fully repair a nonrandom allocation that lacks overlap. Plot the fieldbook before fitting.
+
+## A.9 Checks in augmented designs
+
+Replicated checks can help identify environmental structure in augmented trials, but unreplicated new entries still have limited information. A P-spline can improve environmental adjustment while preserving the check structure. Results for unreplicated entries should be interpreted with prediction uncertainty rather than as if every genotype had complete replication.
+
+## A.10 Random genotype and generalized precision
+
+SpATS supports random genotype and can provide heritability-related summaries. Version 0.5.0 deliberately does not yet translate those values into a universal cross-engine heritability metric. Different definitions can use different prediction-error or effective-dimension concepts. The 0.6.0 layer will name each definition explicitly and only compare compatible quantities.
+
+## A.11 Block effects in SpATS
+
+A randomized block remains a design term even when a smooth surface captures broad variation crossing block boundaries. If block variance becomes small after smoothing, this does not retroactively make blocking unnecessary. The original randomization determines valid design interpretation; the fitted variance describes this particular response under this model.
+
+## A.12 Residual Moran after smoothing
+
+Residual Moran diagnostics can reveal remaining local association. A non-significant permutation result does not prove the residuals are independent under every neighborhood definition. Conversely, a small significant statistic in a very large trial may have little practical impact on treatment standard errors. Use effect magnitude, maps, and inferential targets together.
+
+## A.13 Smoothness and biological mechanism
+
+A fitted surface is a statistical representation of unexplained field heterogeneity. It should not be labelled “soil fertility”, “moisture”, or “elevation” without measured covariates. If such environmental covariates are available, including them in the mean model can reduce unexplained spatial structure and improve scientific interpretation.
+
+## A.14 Example: fertility gradient
+
+A wheat field shows lower raw yield in one corner and a gradual increase across rows and columns. Blocks span the field but do not fully absorb the gradient. PSANOVA can represent the broad surface while genotype remains in the model. After fitting, inspect whether the trend aligns with independent soil measurements if available. The statistical surface alone cannot establish causality.
+
+## A.15 Example: localized waterlogging
+
+A compact waterlogged patch can create a sharp local depression. A global P-spline may smooth that patch more broadly than the physical phenomenon. Residual maps can reveal a remaining localized anomaly. This may motivate a different covariance model, a measured drainage covariate, or later resistant/influence analysis rather than simply increasing spline flexibility.
+
+## A.16 Example: machinery direction
+
+Repeated machinery passes may create strip-like variation. If the pattern is predominantly discrete by row, random row effects or AR1 may be more parsimonious than a two-dimensional smoother. Fitting SpATS is still useful as a sensitivity candidate, but the model should not be preferred because its surface is visually smoother.
+
+## A.17 Extraction grid
+
+A dense extraction grid is useful for visualization but it should be separated from the plot support used for inference. A 200×200 display grid does not create 40,000 independent observations. Report that the field surface is evaluated from a fitted model at display locations.
+
+## A.18 Uncertainty visualization
+
+Where the backend provides prediction uncertainty for the requested component, retain it. A surface without uncertainty can overstate confidence at field edges or sparsely supported areas. Version 0.5.0 prioritizes extraction fidelity; publication plotting utilities can later standardize uncertainty bands/maps without altering the underlying fit.
+
+## A.19 Cross-model comparison caution
+
+SpATS effective dimensions, AR1 correlation parameters, and Matérn ranges are not commensurate complexity measures. The 0.6.0 portfolio will compare outcomes such as prediction error, PEV/SED, residual diagnostics, and likelihood quantities only when definitions are compatible. It will not rank models by putting unrelated parameters into one weighted score.
+
+## A.20 Runtime validation
+
+Because SpATS is optional, the source snapshot can validate adapter structure statically but actual fitting must be checked in an R environment with the targeted backend version. Local validation should fit frozen teaching data, extract the trend/effective dimension, test expected classes and finite values, and compare key outputs with stored numerical expectations where stable across versions.
+
+## A.21 Reporting a surface responsibly
+
+A figure caption should identify the response, design-adjusted nature of the surface, coordinate scale, model family (SAP/PSANOVA), and whether plotted values are the total spatial trend or a component. Avoid captions that imply observed measurements at every colored pixel.
+
+## A.22 Practical model record
+
+For every SpATS candidate record genotype role, spatial representation, coordinate columns, field dimensions, `nseg`, degree, nested division, additional fixed/random terms, effective dimensions, variance components, convergence status, package version, data hash, and any spatial-confounding warning. This record makes later model comparison reproducible.
+
+## A.23 Why the wrapper stays thin
+
+Reimplementing SpATS mathematics inside `agriFieldSpatial` would create maintenance and validation burden without scientific benefit. The wrapper instead freezes agronomic semantics and translates them to a known backend. This follows the package-wide principle that a specialist engine should remain authoritative for its estimator while the integrator standardizes scientific workflow, provenance, diagnostics, and outputs.
+
+## A.24 Final audit questions
+
+Before accepting a P-spline field fit, ask whether the design is represented correctly, coordinates are meaningful, genotype role matches the scientific objective, surface complexity is supported, effective dimensions are interpretable, residual structure is reduced without suspicious treatment absorption, and sensitivity to reasonable spline settings has been assessed. If those conditions are not met, keep the model as exploratory.
+
+## A.25 Function contract summary
+
+`afs_fit_spats()` requires response, genotype, canonical data, design semantics, numeric row/column coordinates, genotype role, spatial representation, and spline controls. The wrapper should never infer genotype random/fixed status from which backend output looks more favorable. The returned `afs_model` retains the original SpATS object so that variance components and diagnostics remain inspectable.
+
+`afs_spatial_trend()` is an extractor. It does not refit the smoother. `afs_effective_dimension()` is also an extractor and refuses unsupported engines. This division makes it possible to test model fitting independently from publication-oriented extraction.
+
+## A.26 Sensitivity to basis settings
+
+A practical sensitivity table can compare two or three plausible `nseg` choices while holding the scientific mean model constant. Summarize effective dimensions, genotype estimates, residual spatial diagnostics, convergence, and computation time. The goal is to show that conclusions do not depend on an arbitrary basis choice, not to search every combination until one metric is optimized.
+
+## A.27 Field dimensions and anisotropy
+
+When plot width and length differ strongly, the same numerical spacing in row and column indices represents different physical distances. A P-spline defined in index space can still be an intentional lattice smoother, but the manuscript should say so. If a directional physical process is central to interpretation, consider scaled metric coordinates or compare with anisotropic covariance models from the variogram/geostatistical modules.
+
+## A.28 Publication figure sequence
+
+A strong field-trial presentation can show four aligned panels generated from the same orientation: observed response, treatment/genotype allocation, fitted SpATS spatial trend, and residual field. Add uncertainty or effective-dimension information in a companion table. This sequence helps readers see what the model attributes to design effects versus unexplained spatial trend without suggesting that the fitted surface was directly observed.
+
+## A.29 Reproducible backend validation
+
+When `SpATS` is available locally, release checks should fit the frozen wheat fixture under both SAP and PSANOVA, verify finite residuals and variance components, extract spatial trend coordinates, inspect effective dimensions, and confirm that fixed/random genotype roles lead to the expected backend configuration. The exact numerical tolerance should be version-aware because iterative algorithms can change slightly across backend releases.
+
+## A.30 Transition to 0.6.0
+
+The next release can use fitted SpATS objects to calculate harmonized treatment/genotype summaries and precision metrics where definitions are defensible. The current release deliberately stops before calling one smoother “best”. Its responsibility is to make P-spline fitting correct, transparent, and comparable in principle.
+
+## A.31 Minimum local validation set
+
+With `SpATS` installed, validate the adapter on a small complete grid and on the frozen wheat field. Confirm that numeric coordinates are passed unchanged, genotype fixed/random choice reaches the intended backend argument, block random effects remain in the model, SAP and PSANOVA produce valid fitted objects, residual lengths align with analyzed plots, `obtain.spatialtrend()` returns finite grid values, and effective dimensions can be extracted without reinterpretation. Also verify that a deliberately invalid coordinate or conflicting genotype role fails before the backend call with a stable package condition.
+
+## A.32 Decision statement template
+
+A methods description can say that a two-dimensional P-spline field surface was fitted jointly with the experimental design and genotype effects using SpATS, with the chosen SAP/PSANOVA representation and basis settings reported. State that the extracted surface represents modelled residual field heterogeneity, and give effective-dimension and residual diagnostics. Do not infer an environmental mechanism from the surface unless independent covariates support it.
+
+**Release note.** All numerical conclusions from optional backends remain subject to the local validation protocol shipped with the package. Static construction in the assembly environment does not substitute for fitting the frozen examples under R and recording backend versions, warnings, and reproducibility information.
+
+## Release 0.7.0 continuity note
+
+The analytical object created in this module can now be carried into the 0.7.0 influence and uncertainty layer without changing its original scientific meaning. Influence diagnostics operate on preserved plot identities and residual definitions, while dependence-aware bootstrap routines reuse the frozen model recipe rather than silently rebuilding a different model. This continuity is important for reproducibility: the design, estimand, covariance assumptions, and backend used here remain visible when sensitivity or resampling is performed later. Failed refits are retained as evidence about model stability, and no observation is removed automatically.

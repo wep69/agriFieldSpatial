@@ -1,0 +1,626 @@
+---
+title: "BLUE, BLUP, PEV, SED, Heritability, and Rank Stability"
+output: rmarkdown::html_vignette
+vignette: >
+  %\VignetteIndexEntry{BLUE, BLUP, PEV, SED, Heritability, and Rank Stability}
+  %\VignetteEngine{knitr::rmarkdown}
+  %\VignetteEncoding{UTF-8}
+bibliography: references.bib
+---
+
+> **Release:** `agriFieldSpatial` 0.6.0  
+> **Purpose:** harmonize agronomic estimands across supported mixed/spatial backends without erasing fixed/random semantics.  
+> **Rule:** prediction uncertainty is reported only when the fitted engine exposes a defensible quantity.
+
+# 1. Why this vignette exists
+
+Spatial field-trial analysis is often judged by whether a heatmap becomes smoother. Plant breeding and treatment evaluation require a more direct question: what happens to the adjusted effects that will actually be compared, selected, or recommended?
+
+Version 0.6.0 introduces a common public vocabulary for fixed adjusted estimates, random-effect predictions, prediction-error variance, standard errors of differences, named heritability definitions, and ranking stability. These concepts are related, but they are not interchangeable.
+
+A genotype treated as fixed leads naturally to BLUE-like adjusted means. A genotype treated as random leads to BLUP-like predictions and shrinkage. PEV describes uncertainty of a prediction. SED describes uncertainty of a difference. Heritability is a definition-dependent summary of trial precision. Ranking stability describes the consequence of changing models for selection decisions.
+
+The implementation follows the same design-first rule used throughout the package: the role of a genotype or treatment is declared before a backend is asked to estimate it.
+
+# 2. Learning objectives
+
+After this vignette, the reader should be able to:
+
+1. distinguish a BLUE from a BLUP;
+2. explain why the same genotype factor should not be silently fixed in one summary and random in another;
+3. interpret shrinkage as partial pooling rather than bias correction;
+4. define PEV separately from genetic variance;
+5. derive an SED from a prediction covariance matrix;
+6. understand why PEV alone is insufficient for every pairwise SED;
+7. identify the assumptions behind reliability and Cullis-type precision;
+8. interpret the generalized SpATS heritability in its own definition;
+9. assess global rank correlation and top-k stability separately;
+10. compare inferential precision before and after a spatial correction.
+
+# 3. Public functions
+
+| Function | Scientific object |
+|---|---|
+| `afs_blue()` | adjusted fixed treatment/genotype estimates |
+| `afs_blup()` | random-effect predictions, optionally including fixed mean |
+| `afs_pev()` | prediction-error variance where the backend exposes it |
+| `afs_sed()` | standard error of a difference from prediction covariance |
+| `afs_heritability()` | explicitly named heritability/reliability definition |
+| `afs_rank_stability()` | agreement of rankings between fitted analyses |
+| `afs_precision_gain()` | relative change in these quantities versus a reference |
+
+# 4. Fixed versus random is a scientific declaration
+
+Treating genotype as fixed asks for adjusted effects for the observed set of genotypes. Treating genotype as random represents entries as a sample or prediction target from a broader distribution and introduces a genotype variance component.
+
+Neither choice is universally superior. The package preserves the role declared in `AfsDesign` and rejects an incompatible extraction.
+
+```r
+data(afs_wheat_grid)
+
+field <- afs_data(
+  afs_wheat_grid,
+  response = "yield",
+  plot_id = "plot_id",
+  row = "row",
+  col = "col",
+  block = "block",
+  genotype = "genotype"
+)
+
+fixed_design <- afs_design(
+  field,
+  type = "rcbd",
+  block = "block",
+  genotype = "genotype",
+  fixed = c("block", "genotype")
+)
+
+random_design <- afs_design(
+  field,
+  type = "rcbd",
+  block = "block",
+  genotype = "genotype",
+  fixed = "block",
+  random = "genotype"
+)
+```
+
+# 5. BLUE-like adjusted estimates
+
+For a fixed genotype/treatment factor, `afs_blue()` uses a backend-aware adjusted-estimate adapter. Where supported, `emmeans` is preferred because it constructs explicit marginal estimands and their covariance.
+
+```r
+m_fixed <- afs_fit_classical(
+  yield ~ factor(block) + factor(genotype),
+  field,
+  fixed_design
+)
+
+# Requires optional emmeans for this backend.
+# blue <- afs_blue(m_fixed, "genotype")
+# blue
+```
+
+The output stores the term, estimand label, model hash, standard errors, and intervals when available.
+
+# 6. Adjusted means are not raw means
+
+A raw genotype mean may be influenced by imbalance, missing plots, block composition, or spatial trend. The adjusted estimate is tied to the fitted model. Consequently, a change in model can alter both the estimate and its covariance even when the raw data are unchanged.
+
+The model and estimand should therefore be cited together in a report.
+
+# 7. BLUP-like random predictions
+
+For a random genotype term, `afs_blup()` extracts backend predictions. Under a random-intercept LMM, the prediction can be written conceptually as
+
+\[
+\hat g_i = E(g_i \mid y),
+\]
+
+with total genotype performance optionally including the compatible fixed mean.
+
+```r
+# Requires optional lme4.
+# m_random <- afs_fit_mixed(
+#   yield ~ factor(block),
+#   random = "genotype",
+#   data = field,
+#   design = random_design,
+#   engine = "lme4"
+# )
+# blup <- afs_blup(m_random, "genotype")
+```
+
+Shrinkage depends on information and variance components. It should not be described as correcting individual genotypes toward truth.
+
+# 8. Why BLUE and BLUP cannot be mixed silently
+
+The package raises `AFS_E_DESIGN_UNDEFINED` when `afs_blue()` is requested for a factor declared random or when `afs_blup()` is requested for a factor declared fixed.
+
+This safeguard prevents a common reporting problem in which the same fitted analysis is described with fixed-effect terminology in one table and random-effect terminology in another.
+
+# 9. Prediction-error variance
+
+For a random effect, prediction-error variance is
+
+\[
+\operatorname{PEV}_i =
+\operatorname{Var}(g_i - \hat g_i \mid \text{model}),
+\]
+
+under the backend's supported conditional/marginal definition.
+
+PEV is not the genetic variance \(\sigma_g^2\). A model can have substantial genetic variance and still provide imprecise predictions. Conversely, a highly replicated entry can have small PEV.
+
+```r
+# pev <- afs_pev(m_random, "genotype")
+# head(pev)
+```
+
+Release 0.6.0 refuses to approximate PEV from the estimated random-effect variance alone.
+
+# 10. Reliability
+
+A common prediction reliability has the form
+
+\[
+R_i = 1 - \frac{\operatorname{PEV}_i}{\sigma_g^2}.
+\]
+
+It requires both a defensible PEV and a positive genetic variance. `afs_blup(..., reliability = TRUE)` attaches reliability only when those inputs are exposed by the validated backend adapter.
+
+If one component is unavailable, reliability remains unavailable rather than being filled with a heuristic value.
+
+# 11. Standard error of a difference
+
+For two adjusted predictions or estimates \(\hat\theta_i\) and \(\hat\theta_j\),
+
+\[
+\operatorname{Var}(\hat\theta_i-\hat\theta_j)
+= V_{ii} + V_{jj} - 2V_{ij}.
+\]
+
+Therefore,
+
+\[
+\operatorname{SED}_{ij}
+= \sqrt{V_{ii}+V_{jj}-2V_{ij}}.
+\]
+
+`afs_sed()` requires the full prediction/estimate covariance matrix. Diagonal PEV values alone do not generally determine \(V_{ij}\).
+
+```r
+# For a supported fixed-effect adjusted-means object:
+# sed_matrix <- afs_sed(m_fixed, "genotype", summary = "matrix")
+# mean_sed <- afs_sed(m_fixed, "genotype", summary = "mean")
+```
+
+# 12. Pair-specific SEDs can be more informative than one mean
+
+In an augmented design, check-versus-line comparisons may have different precision from line-versus-line comparisons. Reporting only the average SED can hide this structure.
+
+```r
+pairs <- data.frame(
+  genotype1 = c("G01", "G01"),
+  genotype2 = c("G02", "G10")
+)
+
+# afs_sed(m_fixed, "genotype", pairs = pairs)
+```
+
+The pair list must use identifiers present in the fitted estimand table.
+
+# 13. Cullis-type trial precision
+
+A Cullis-type measure is based on the uncertainty of pairwise genotype differences relative to the genetic variance. One common form used for trial precision is
+
+\[
+H^2_{Cullis}
+= 1 - \frac{\overline{\operatorname{SED}_{ij}^2}}{2\sigma_g^2}.
+\]
+
+The measure is meaningful only when genotype is random, \(\sigma_g^2\) is defined, and the pairwise prediction-error covariance is available. The plant-breeding literature uses such precision concepts in spatially correlated trials [@Cullis2006].
+
+The package does not clip values silently to the interval zero to one. Boundary or out-of-range estimates are flagged because they can indicate unstable variance estimation or a definition being used outside its reliable operating range.
+
+# 14. Generalized SpATS heritability
+
+For a random genotype in SpATS, `afs_heritability(..., method = "spats_generalized")` delegates to the upstream definition implemented by `SpATS::getHeritability()`. The SpATS documentation identifies this as the generalized heritability proposed in the Oakey framework [@Oakey2006; @RodriguezAlvarez2018].
+
+```r
+# spats_random <- afs_fit_spats(
+#   response = "yield",
+#   genotype = "genotype",
+#   data = field,
+#   design = random_design,
+#   genotype_as = "random"
+# )
+# afs_heritability(spats_random, method = "spats_generalized")
+```
+
+The returned table stores the method name rather than only the numeric value.
+
+# 15. Mean reliability is another valid but different summary
+
+When PEV is available per genotype, the average reliability can summarize expected selection precision over the set of entries.
+
+```r
+# afs_heritability(m_random, method = "reliability")
+```
+
+It should be called mean reliability or the exact label returned by the package, not silently relabeled as the same generalized heritability reported by SpATS.
+
+# 16. Entry-mean heritability is not inferred from arbitrary models
+
+Classical entry-mean heritability often uses a design-specific expression involving replication and residual variance. In an unbalanced or spatially correlated analysis, the meaning of a single replication count can be ambiguous.
+
+For that reason, release 0.6.0 does not infer `entry_mean` from an arbitrary spatial model. An explicit design-specific implementation can be added only when its estimand and replication semantics are clear.
+
+# 17. Rank stability begins with aligned identifiers
+
+Two fitted models may omit different plots but should still predict the same genotype set. `afs_rank_stability()` aligns genotype identifiers before calculating concordance.
+
+```r
+# rs <- afs_rank_stability(
+#   baseline = m_fixed,
+#   spatial = m_spats,
+#   reference = "baseline",
+#   k = 10
+# )
+# rs$summary
+# rs$ranks
+```
+
+Dropped or unmatched support is reported rather than ignored.
+
+# 18. Spearman and Kendall answer global ranking questions
+
+Spearman correlation measures monotonic agreement between complete ranks. Kendall's tau emphasizes concordant and discordant pairs.
+
+High values indicate similar global ordering, but they do not guarantee that the same entries appear in the selection set at a practical cutoff.
+
+# 19. Top-k overlap answers a selection-set question
+
+For a breeding program selecting 10 lines, top-10 overlap may be more relevant than a global rank correlation across 100 entries.
+
+\[
+\text{Top-k overlap}
+= \frac{|T_k^{(A)} \cap T_k^{(B)}|}{k}.
+\]
+
+The choice of \(k\) is a program decision and should be declared before interpretation.
+
+# 20. Mean absolute rank change answers a magnitude question
+
+A mean rank displacement of one position can be negligible in a large trial. A displacement of 20 positions can alter decisions even if the global correlation remains high.
+
+`rank_change` is therefore reported separately from correlation and top-k overlap.
+
+# 21. Ties must not be broken arbitrarily
+
+Adjusted estimates can tie after rounding or be nearly tied biologically. The package uses average ranks for exact ties and does not inject random jitter to force a complete order.
+
+When decisions depend on tied entries, the uncertainty intervals and pairwise contrasts should be inspected directly.
+
+# 22. Compare precision before and after spatial modeling
+
+Suppose the baseline and spatial model both expose adjusted fixed genotype covariance.
+
+```r
+# gain <- afs_precision_gain(
+#   spatial,
+#   baseline,
+#   metrics = c("sed", "interval_width")
+# )
+# gain$table
+```
+
+A positive SED gain means the average pairwise standard error became smaller. It does not imply that every pair improved equally.
+
+# 23. Compare PEV for random-genotype models
+
+When both models treat genotype as random and expose PEV,
+
+```r
+# afs_precision_gain(
+#   spatial_random,
+#   baseline_random,
+#   metrics = c("pev", "heritability")
+# )
+```
+
+The PEV and heritability changes should be reported together with the exact definition and backend.
+
+# 24. Fixed and random analyses answer different selection questions
+
+A breeding trial is sometimes analyzed twice for different purposes: fixed genotypes for adjusted treatment-style comparisons and random genotypes for selection/prediction. This can be scientifically legitimate if the two estimands are clearly separated.
+
+It is not legitimate to compare their AIC, SED, heritability, or ranks as though the estimands were identical without explicitly stating the change in model role.
+
+# 25. Missing PEV is a capability fact
+
+A fitted backend can provide useful genotype predictions without providing a prediction covariance that the package can validate. In that case:
+
+- `afs_blup()` may still return predictions;
+- `afs_pev()` can fail;
+- `afs_sed()` for those random predictions can fail;
+- reliability and Cullis heritability can fail.
+
+This is intentional. The package does not turn a backend limitation into an undocumented approximation.
+
+# 26. Boundary genetic variance
+
+When the genotype variance approaches zero, reliability and heritability become unstable. A spatial model that absorbs substantial field variation can change the variance-component decomposition, so boundary diagnostics should be inspected before interpreting selection precision.
+
+`AFS_W_BOUNDARY_ESTIMATE` is retained as a warning rather than clipping or replacing the variance component.
+
+# 27. Three agronomic interpretation examples
+
+**Wheat breeding.** Random genotype BLUPs can be ranked after a spatial mixed analysis; PEV and reliability determine whether apparent rank differences are well supported.
+
+**Fungicide trial.** Treatments are usually fixed. BLUE-like adjusted means and SEDs are more relevant than BLUP reliability. Spatial adjustment is valuable if it changes precision or interpretation of those fixed contrasts.
+
+**Irrigation dose trial.** If dose is quantitative, the fixed estimand may ultimately be a fitted curve rather than separate factor-level BLUEs. Do not force `afs_blue()` to replace the quantitative-response model.
+
+# 28. Reporting table
+
+A breeding-oriented table should identify genotype role, adjusted estimate or prediction, standard error or PEV when available, reliability if defined, model/backend, spatial structure, and whether the result is a BLUE-like or BLUP-like estimand.
+
+If heritability is included, add a column naming the method. Do not use one column named only `H2` when multiple definitions are possible.
+
+# 29. Reporting rank changes
+
+A rank-stability table can show genotype, baseline rank, spatial rank, absolute rank change, and whether the entry remains in the predeclared top-k set. A companion summary can report Spearman, Kendall, top-k overlap, and mean absolute rank change.
+
+This connects statistical adjustment directly to the breeding or treatment decision.
+
+# 30. Validation strategy
+
+Release validation should include simple mixed-model fixtures where BLUP and conditional variance can be matched to the backend directly, fixed-effect fixtures where adjusted-estimate covariance reproduces hand-computed SEDs, known rank tables, and simulated genetic variance scenarios.
+
+For SpATS, generalized heritability should be compared exactly with `getHeritability()` on a frozen example. For lme4, conditional PEV should match `ranef(..., condVar = TRUE)`, while the marginal full PEV covariance should be cross-checked against an independently constructed Henderson mixed-model coefficient matrix on small Gaussian fixtures. The resulting pairwise SED and Cullis calculation should then be checked from that same covariance matrix.
+
+# 31. What bootstrap will add later
+
+Release 0.7.0 can place uncertainty around rank changes, PEV summaries, precision gain, and model selection. For example, it can estimate the probability that a genotype remains top five across spatial resamples.
+
+The 0.6.0 functions accept externally supplied uncertainty metadata where appropriate but do not imply that such resampling has already been performed.
+
+# 32. Final decision grammar
+
+For fixed effects:
+
+**adjusted BLUE-like estimate -> covariance -> pairwise SED -> contrasts/precision gain -> rank or treatment interpretation.**
+
+For random effects:
+
+**BLUP-like prediction -> PEV -> reliability or named heritability -> rank stability -> selection interpretation.**
+
+Both paths remain connected to the declared design and the exact spatial model. This prevents a visually attractive spatial fit from becoming disconnected from the agronomic estimand that motivated the experiment.
+
+# Appendix A. Backend crosswalk
+
+## A.1 Classical and fixed-effect engines
+
+For ordinary linear models and compatible mixed models in which genotype is fixed, the preferred 0.6.0 route is an adjusted marginal estimate through `emmeans`. This provides a common estimand table and, when the engine supports it, the covariance matrix needed for SED.
+
+The package does not promise that every exotic backend is supported by `emmeans`. If the fitted class cannot recover a valid reference grid, the adapter fails explicitly.
+
+## A.2 lme4 random effects
+
+For a scalar random-intercept genotype term, `lme4::ranef(..., condVar = TRUE)` provides conditional random-effect predictions and their per-level conditional variances. Release 0.6.0 exposes those values when `type = "conditional"`.
+
+For `type = "marginal"`, the validated Gaussian random-intercept route reconstructs the mixed-model coefficient equations using the fitted `X`, `Z`, residual variance, and random-effect covariance. The lower random-effect block of the inverse coefficient matrix is retained as a full plug-in PEV covariance matrix. This provides the off-diagonal information needed for pairwise SED and a Cullis-type trial-precision calculation.
+
+This reference route is intentionally restricted to a scalar random-intercept target. Correlated random slopes or more complicated multivariate random blocks require a dedicated covariance crosswalk rather than forcing them into one scalar PEV table.
+
+## A.3 SpATS
+
+SpATS is especially important for breeding trials because genotype can be fixed or random while two-dimensional P-splines model spatial trend. The package queries the backend prediction object and delegates generalized heritability to `SpATS::getHeritability()` when genotype is random [@Oakey2006; @RodriguezAlvarez2018].
+
+Backend output names can vary across package versions. Local release validation must therefore confirm the exact prediction and uncertainty columns for the installed SpATS version.
+
+## A.4 sommer
+
+`sommer` supports a broad range of mixed genetic structures [@CovarrubiasPazaran2016]. The 0.6.0 adapter uses only prediction structures that can be unambiguously identified in the fitted object. Relationship-matrix, multi-trait, and factor-analytic prediction covariance require dedicated later crosswalk tests before one generic PEV function can claim support.
+
+## A.5 INLA
+
+The 0.5.0 SPDE route separates the latent spatial mesh field from iid random terms created from `AfsDesign`. Release 0.6.0 can extract posterior mean and variance for a declared iid random genotype term from the corresponding INLA `summary.random` component. The mesh-node spatial posterior variance is still not relabeled as genotype PEV. This distinction prevents uncertainty in the latent field from being confused with uncertainty in genetic predictions.
+
+# Appendix B. BLUE covariance and SED derivation
+
+Suppose adjusted fixed effects are collected in vector \(\hat\beta_g\) with covariance matrix \(V_g\). For contrast vector \(c\),
+
+\[
+\operatorname{Var}(c^T\hat\beta_g)=c^T V_g c.
+\]
+
+A pairwise difference between entries \(i\) and \(j\) uses a contrast containing one `+1`, one `-1`, and zeros elsewhere. The result reduces to the familiar SED expression.
+
+This derivation shows why standard errors of individual BLUEs are not sufficient for pairwise SED. The covariance term matters.
+
+## B.1 Correlated adjusted means
+
+Two adjusted means can be positively correlated because they share block information or because the spatial model borrows information across the field. Ignoring this covariance can overstate or understate the variance of their difference.
+
+## B.2 Non-estimable contrasts
+
+If an augmented or confounded design does not support a requested contrast, the covariance matrix alone does not make it estimable. The model-design rank and estimability checks remain primary.
+
+# Appendix C. BLUP and conditional uncertainty
+
+A simple random-intercept mixed model can be written
+
+\[
+y = X\beta + Zu + e,
+\qquad
+u \sim N(0,G),
+\qquad
+e \sim N(0,R).
+\]
+
+The BLUP depends on estimated covariance components and the information available for each level. In balanced data with strong replication, shrinkage can be modest. In unbalanced data, poorly observed entries are usually pulled more strongly toward the population mean.
+
+## C.1 PEV matrix versus PEV diagonal
+
+The diagonal contains the prediction-error variance for each entry. The full prediction-error covariance matrix additionally contains the covariance of prediction errors across entries. Cullis-type pairwise precision needs those off-diagonal terms, directly or through equivalent pairwise SED information.
+
+Therefore, a backend exposing only diagonal conditional variances may support reliability but still not support general pairwise SED for random genotypes.
+
+# Appendix D. Reliability examples
+
+If \(\sigma_g^2 = 4\) and one genotype has PEV 1, its reliability is
+
+\[
+1 - 1/4 = 0.75.
+\]
+
+If another genotype has PEV 3 because it is poorly replicated, its reliability is
+
+\[
+1 - 3/4 = 0.25.
+\]
+
+The two entries can have similar BLUP values but very different prediction certainty.
+
+## D.1 Boundary case
+
+If \(\hat\sigma_g^2\) is close to zero, the ratio PEV divided by genetic variance becomes unstable. A warning is more scientifically honest than coercing reliability into a plausible-looking interval.
+
+# Appendix E. Cullis measure and unbalanced trials
+
+The attraction of a Cullis-type measure is that it uses average uncertainty of pairwise differences rather than assuming one common replication count. This can be valuable for augmented and partially replicated trials, in which entry precision varies [@Cullis2006].
+
+However, the exact pair set matters. An average across every genotype pair may answer a different question from an average restricted to new-line versus check comparisons. A future extension may expose pair-set-specific trial precision explicitly.
+
+# Appendix F. Generalized heritability and effective dimension
+
+The generalized SpATS heritability is tied to the mixed-model/smoothing representation and the effective dimension associated with the genotype component. It is not obtained by inserting a residual variance and replication count into a classical formula.
+
+This is why `afs_heritability()` records `method = "spats_generalized"` and delegates the calculation upstream rather than reimplementing a potentially version-sensitive formula from memory.
+
+# Appendix G. Augmented soybean trial
+
+The frozen soybean teaching data include checks, unreplicated entries, and missing responses. Such a dataset illustrates why raw means, BLUEs, BLUPs, and PEV must remain distinct.
+
+A check observed repeatedly can have relatively stable adjusted information. A new line observed once can have much greater uncertainty. If entries are random, partial pooling can stabilize prediction, but the amount of shrinkage should be interpreted together with PEV/reliability.
+
+A useful analysis sequence is:
+
+1. retain missing plots in geometry;
+2. preserve check and genotype roles;
+3. fit the design baseline;
+4. diagnose remaining spatial structure;
+5. fit a justified spatial model;
+6. extract fixed or random entry summaries according to the declared role;
+7. report uncertainty and rank stability.
+
+# Appendix H. Check-versus-line contrasts
+
+In augmented designs, the most useful comparisons may involve each new line against one or more repeated checks. `afs_sed(..., pairs = ...)` can focus on that pair set when the full adjusted covariance is available.
+
+This is more informative than reporting one average SED over many line-line comparisons that are not the primary breeding decision.
+
+# Appendix I. Ranking with uncertainty
+
+Release 0.6.0 computes ranks from point predictions. A rank difference of one position is not necessarily meaningful when prediction intervals overlap strongly.
+
+The later bootstrap layer will allow probabilities such as:
+
+- probability that an entry remains in the top five;
+- probability that entry A outranks entry B;
+- distribution of absolute rank change after spatial adjustment.
+
+Until then, rank stability should be paired with PEV/SED or other uncertainty summaries whenever available.
+
+# Appendix J. Ties and near-ties
+
+Exact numerical ties receive average ranks. Near-ties are not automatically declared equal because defining a biologically meaningful tolerance requires subject-matter input.
+
+A program can supplement `afs_rank_stability()` with an agronomic equivalence threshold on yield, disease severity, or another response scale.
+
+# Appendix K. Fixed genotype under SpATS
+
+When genotype is fixed, the central inferential quantities are adjusted genotype estimates and their uncertainty. Generalized random-genotype heritability is not defined for that fit. Requesting it should be treated as a role error, not as a reason to refit genotype randomly without changing the scientific question.
+
+# Appendix L. Random genotype under SpATS
+
+When genotype is random, BLUPs and generalized heritability become relevant, but the interpretation changes from comparing only the observed levels to predicting entry performance under a variance-component model.
+
+A manuscript should say explicitly whether genotype was fixed or random in each reported analysis.
+
+# Appendix M. Precision versus genetic variance
+
+A larger estimated genetic variance does not necessarily mean a more precise trial. Precision depends on how well differences or predictions are estimated. Spatial adjustment can change residual covariance and genetic variance simultaneously.
+
+That is why the package reports PEV, SED, reliability/heritiability, and residual variance separately.
+
+# Appendix N. Minimum reporting columns
+
+For fixed entries, a reusable table should contain:
+
+- entry identifier;
+- adjusted estimate;
+- standard error;
+- interval and its type;
+- model/backend;
+- fixed role declaration.
+
+For random entries, add:
+
+- BLUP or total prediction definition;
+- PEV when available;
+- reliability when defined;
+- genetic variance used in reliability;
+- heritability method if a trial-level summary is shown.
+
+# Appendix O. Cross-model rank table
+
+A useful cross-model table contains entry identifier, baseline estimate/rank, spatial estimate/rank, absolute rank displacement, baseline top-k status, spatial top-k status, and prediction uncertainty under both models.
+
+This makes the practical consequence of the spatial model visible without reducing it to one correlation coefficient.
+
+# Appendix P. Numerical golden tests
+
+The 0.6.0 validation suite should retain at least four hand-checkable targets:
+
+1. an SED matrix from a small positive-definite covariance matrix;
+2. reliability from known PEV and \(\sigma_g^2\);
+3. Cullis-type precision from a fixed SED matrix and genetic variance;
+4. Spearman, Kendall, top-k overlap, and mean rank change from two short known ranking vectors.
+
+These fixtures test the orchestration mathematics independently of optional model backends.
+
+# Appendix Q. Backend golden tests
+
+Once R is available locally, backend tests should additionally verify:
+
+- `afs_blue()` versus direct `emmeans` output;
+- `afs_blup()` and `afs_pev()` versus `lme4::ranef(..., condVar = TRUE)` in a scalar random-intercept example;
+- `afs_heritability(..., "spats_generalized")` versus `SpATS::getHeritability()`;
+- any sommer prediction adapter against its direct fitted object.
+
+A package should not claim cross-backend equivalence merely because columns have similar names.
+
+# Appendix R. Final audit questions
+
+Before using BLUE/BLUP summaries in a scientific conclusion, confirm:
+
+1. Was the genotype/treatment role declared correctly?
+2. Is the adjusted estimate tied to the intended estimand?
+3. Is PEV genuinely provided by the backend?
+4. Does SED use full covariance?
+5. Is heritability named by definition?
+6. Are boundary variance components visible?
+7. Are rank changes paired with uncertainty?
+8. Are raw and adjusted values clearly distinguished?
+9. Does the spatial model preserve randomization terms?
+10. Can another analyst reconstruct the result from the frozen model object and backend version?
+
+# Appendix S. Final release-0.6.0 statement
+
+The genetic-inference layer is deliberately narrower than the collection of quantities that individual backends may expose. A quantity enters the common API only when its statistical meaning can be preserved across the adapter. This is why the package can return a BLUP while refusing a PEV, or return a BLUE while refusing a heritability. Missing capability is preferable to a mislabeled number.
+
+For agronomic reporting, always pair the numerical result with the declared fixed/random role, model structure, uncertainty definition, and backend. This keeps selection conclusions traceable to the experimental design.

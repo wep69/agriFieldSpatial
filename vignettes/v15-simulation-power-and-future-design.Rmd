@@ -1,0 +1,506 @@
+---
+title: "agriFieldSpatial: Spatial Simulation, Operating Characteristics, and Future Design"
+author: "agriFieldSpatial development team"
+output: rmarkdown::html_vignette
+bibliography: references.bib
+vignette: >
+  %\VignetteIndexEntry{Spatial Simulation, Operating Characteristics, and Future Design}
+  %\VignetteEngine{knitr::rmarkdown}
+  %\VignetteEncoding{UTF-8}
+---
+
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(collapse = TRUE, comment = "#>")
+library(agriFieldSpatial)
+```
+
+# 1. Why simulation is a scientific layer rather than a plotting convenience
+
+A field trial is observed only once, but a design decision concerns what would happen over many plausible realizations of the experiment. Release 0.9.0 therefore treats simulation as a formal scientific layer. The simulator stores the truth used to generate each response, the spatial component, the observation-noise component, the randomization seed, the design provenance, and failures in subsequent analyses. A simulated response without retained truth can be useful for illustration, but it cannot support an operating-characteristic study because bias, coverage, power, and selection accuracy require a known target.
+
+The simulation layer also respects the distinction between the experimental design and the spatial process. The same spatial covariance can be combined with different layouts, and the same layout can be evaluated under different plausible spatial processes. This separation is central to future-design evaluation. The package does not infer that a field will repeat exactly the fitted surface from a previous season.
+
+`FieldSimR` provides an important external reference because it separates broad field trend, local variation, random noise, and extraneous variation at user-defined ratios [@Werner2024]. `agriFieldSpatial` uses that capability through an optional adapter while retaining a dependency-light native reference path. Specialized candidate-design generation can use `FielDHub` rather than duplicating mature design generators [@Murillo2021].
+
+# 2. Learning objectives
+
+After this vignette, the reader should be able to distinguish latent spatial truth from observed response noise, freeze reproducible seed streams, simulate Gaussian and selected non-Gaussian responses, generate simple or specialized field designs, estimate operating characteristics with Monte Carlo uncertainty, compare designs with paired truth states, and interpret a recommendation as a transparent decision rule rather than an oracle.
+
+# 3. The release 0.9.0 decision chain
+
+```text
+field + design semantics
+        ↓
+truth specification
+        ↓
+spatial/genetic/observation components
+        ↓
+reproducible simulated experiments
+        ↓
+analysis rule fitted to each experiment
+        ↓
+operating characteristics + failures + MCSE
+        ↓
+paired evaluation of candidate designs
+        ↓
+Pareto / minimax / explicit weighted recommendation
+```
+
+The arrows are not merely software calls. Each arrow changes the scientific question. Simulation asks how data could vary under declared truth. Power asks how an analysis procedure behaves over repeated experiments. Design evaluation asks how alternative randomizations behave under the same collection of plausible truth states. Recommendation adds value judgments and logistical constraints.
+
+# 4. Simulating a spatial process with `afs_simulate_spatial()`
+
+A small Gaussian spatial simulation can be generated without an external backend. The field geometry determines the covariance matrix; the model specification determines its entries.
+
+```{r eval=FALSE}
+field <- afs_layout(
+  afs_data(afs_wheat_grid, response = "yield", plot_id = "plot_id",
+           row = "row", col = "col", block = "block", genotype = "genotype"),
+  row = "row", col = "col"
+)
+
+sp <- afs_simulate_spatial(
+  field,
+  model = "matern",
+  variance = 4,
+  range = 5,
+  nugget = 0.5,
+  n = 3,
+  seed = 260901,
+  engine = "native"
+)
+sp
+```
+
+The returned object contains the simulation seeds and covariance specification. A range parameter is not allowed to migrate silently between backend parameterizations. For a specialized backend, the package retains the engine and parameterization metadata needed to reproduce the call.
+
+## 4.1 Anisotropy
+
+Anisotropy is part of the truth, not a visual afterthought. A directional process can be used to ask whether a row-column design remains effective when correlation extends much farther in the direction of cultivation than across rows.
+
+```{r eval=FALSE}
+sp_aniso <- afs_simulate_spatial(
+  field,
+  model = "exponential",
+  variance = 3,
+  range = 7,
+  anisotropy = list(angle = 90, ratio = 3),
+  n = 100,
+  seed = 260902
+)
+```
+
+The angle, ratio, coordinate units, and field orientation should be reported together. A ratio without an orientation is insufficient to reproduce the process.
+
+## 4.2 Conditional simulation
+
+Conditional simulation answers a different question from unconditional simulation. The process is constrained by observed residual information and fills plausible latent field values elsewhere. It should not be used as a substitute for a design-aware mean model. Treatment and block terms are still handled before the residual process is interpreted.
+
+```{r eval=FALSE}
+sp_cond <- afs_simulate_spatial(
+  field,
+  model = "exponential",
+  variance = 2,
+  range = 4,
+  conditional = TRUE,
+  data = residual_reference,
+  seed = 260903
+)
+```
+
+# 5. Simulating realistic field-error components
+
+`afs_simulate_field()` is intended for teaching and for operating-characteristic experiments in which broad trend, noise, and extraneous variation need to remain distinguishable.
+
+```{r eval=FALSE}
+err <- afs_simulate_field(
+  field,
+  spatial_trend = list(type = "linear", row = 0.6, col = -0.2),
+  noise = list(sd = 1),
+  extraneous = list(type = "strip", axis = "col", sd = 0.8),
+  ratio = c(trend = 0.45, noise = 0.35, extraneous = 0.20),
+  n = 20,
+  seed = 260904,
+  engine = "native"
+)
+```
+
+The component ratio is part of the truth metadata. If normalization is needed, the normalized ratio and the fact that normalization occurred are retained. This prevents an apparently minor convenience from changing a simulation scenario invisibly.
+
+With `engine="FieldSimR"`, backend-specific arguments must be supplied explicitly when the requested FieldSimR configuration cannot be translated without ambiguity. The adapter is an integration layer, not an excuse to guess upstream arguments. The FieldSimR paper describes global trend, local variation, random error, and extraneous variation as distinct sources that can be combined at user-defined ratios [@Werner2024].
+
+# 6. Simulating a complete experiment with `afs_simulate()`
+
+The master simulator combines design, treatment or genetic truth, a spatial process, and the observation distribution.
+
+```{r eval=FALSE}
+sim <- afs_simulate(
+  design = wheat_design,
+  truth = list(intercept = 60, genotype = genotype_truth),
+  spatial = list(model = "matern", variance = 3, range = 5),
+  genetic = list(role = "random", variance = 2),
+  response = list(family = "gaussian", sd = 1.2),
+  n = 100,
+  seed = 260905,
+  return_truth = TRUE
+)
+```
+
+A complete simulated dataset can contain `.afs_truth_mean`, `.afs_spatial`, `.afs_response_noise`, and `.afs_response`. These columns have different meanings. The latent mean is the estimand-generating component; the spatial field is residual environmental structure; response noise is independent observation-level variation when specified; the final response is the quantity seen by the analysis.
+
+## 6.1 Gaussian, Poisson, and binomial teaching cases
+
+A Gaussian yield response is useful for validating covariance recovery and treatment inference. A Poisson response can represent counts such as insects per plot when a log link is scientifically appropriate. A binary binomial response can represent plant-level disease presence. The package does not infer a count distribution from an integer-valued column. The response family must be declared.
+
+```{r eval=FALSE}
+disease_sim <- afs_simulate(
+  design = disease_design,
+  truth = list(intercept = qlogis(0.15), treatment = c(Control = 0, Bio = -0.7)),
+  spatial = list(model = "exponential", variance = 0.4, range = 3),
+  response = list(family = "binomial", link = "logit"),
+  n = 200,
+  seed = 260906
+)
+```
+
+# 7. Generating candidate designs
+
+`afs_simulate_design()` creates a design and its randomized assignment but never invents a response. This distinction is intentionally strict.
+
+```{r eval=FALSE}
+maize_rcbd <- afs_simulate_design(
+  design = "rcbd",
+  treatments = paste0("N", c(0, 50, 100, 150, 200)),
+  reps = 4,
+  seed = 260907,
+  backend = "native"
+)
+```
+
+For row-column, alpha-lattice, augmented, and p-rep designs, the package can use optional `FielDHub` routes where the requested structure is supported. FielDHub provides traditional, augmented, unreplicated, and partially replicated design infrastructure [@Murillo2021]. The adapter records the upstream function and settings so the generated incidence can be audited.
+
+## 7.1 Capacity is a scientific/logistical constraint
+
+A design that cannot fit the available field is not a candidate. `AFS_E_DESIGN_CAPACITY` is raised before randomization when the requested numbers of treatments, repetitions, rows, columns, or checks are incompatible with capacity.
+
+A check genotype can consume field capacity even though it is not part of the primary treatment set. A p-rep design can intentionally give unequal replication. An alpha-lattice has block-size restrictions. These constraints remain visible in the candidate metadata.
+
+# 8. From one generated design to a candidate portfolio
+
+`afs_design_candidates()` creates multiple randomizations per design family and records both accepted and rejected candidates.
+
+```{r eval=FALSE}
+cand <- afs_design_candidates(
+  field = field,
+  treatments = paste0("G", sprintf("%03d", 1:120)),
+  designs = c("row_column", "alpha_lattice", "p_rep"),
+  constraints = list(max_block_size = 20),
+  n_candidates = 24,
+  seed = 260908
+)
+cand
+```
+
+A rejected candidate is not erased. Its design family, seed, and rejection reason remain available. This matters because a generator that fails more often for one family can create a selection bias if only successful layouts are reported.
+
+# 9. Operating characteristics with `afs_power()`
+
+Power is only one possible operating characteristic. Release 0.9.0 uses the same simulation engine to evaluate testing, selection, and prediction targets.
+
+```{r eval=FALSE}
+pwr <- afs_power(
+  design = maize_rcbd,
+  truth = list(intercept = 60, treatment = c(N0 = 0, N50 = 1, N100 = 2,
+                                             N150 = 2.5, N200 = 2.6),
+               residual_sd = 2),
+  analysis = "recommended",
+  n_sim = 2000,
+  alpha = 0.05,
+  target = "test",
+  seed = 260909
+)
+pwr
+```
+
+For an estimated probability \(\hat p\) based on \(B\) successful Monte Carlo replicates, the binomial Monte Carlo standard error is
+
+\[
+MCSE(\hat p)=\sqrt{\frac{\hat p(1-\hat p)}{B}}.
+\]
+
+A reported power estimate without its Monte Carlo precision can create false confidence in small simulation studies. Failed fits also affect interpretation; attempted and successful counts therefore remain separate.
+
+## 9.1 Type-I error
+
+Power under an alternative should not be confused with type-I error. A null scenario must be simulated with the target effect truly absent. The package does not label a non-null scenario as type-I error merely because the fitted analysis fails to reject in some replicates.
+
+## 9.2 Selection accuracy
+
+For breeding trials, the target may be the probability that the true best genotype is selected, or the probability that all true top-k genotypes appear in the selected top-k. This is a different estimand from treatment-test power. The truth ranking must be stored before response generation.
+
+## 9.3 Prediction
+
+A prediction target can evaluate RMSE, coverage, or SED-related quantities. Prediction operating characteristics require a declared prediction target and support. Plot-level conditional predictions and genotype-level marginal predictions should not be mixed in one metric column.
+
+# 10. Evaluating designs under uncertainty
+
+The distinctive step is `afs_design_evaluate()`. It accepts a candidate set and a distribution of plausible spatial truth states. Those states may come from a simulation specification, a bootstrap object, or a Bayesian object whose parameters can be converted into valid simulation truth.
+
+```{r eval=FALSE}
+eval <- afs_design_evaluate(
+  candidates = cand,
+  spatial_uncertainty = spatial_boot,
+  analysis = "recommended",
+  metrics = c("power", "pev", "sed", "coverage", "rank_accuracy"),
+  n_sim = 1000,
+  seed = 260910,
+  paired_truth = TRUE
+)
+```
+
+When `paired_truth=TRUE`, candidate A and candidate B see the same truth-state identifier in a given comparison replicate whenever their structures permit it. This paired design reduces Monte Carlo noise and, more importantly, prevents candidate-specific favorable resampling.
+
+# 11. Recommendation is a declared decision rule
+
+`afs_design_recommend()` never treats the smallest row in a score table as self-evidently optimal.
+
+```{r eval=FALSE}
+rec <- afs_design_recommend(eval, rule = "pareto")
+rec
+```
+
+The default Pareto rule retains designs for which no feasible alternative is at least as good on every declared metric and strictly better on at least one. If power is larger-better while PEV, SED, cost, and failure rate are smaller-better, the metric directions must be stored.
+
+## 11.1 Minimax
+
+A minimax rule is appropriate when the researcher wants to protect against the worst plausible performance. The worst-case metric must be declared. For example, a drought-prone site might prioritize the minimum power across plausible spatial regimes rather than the average power.
+
+```{r eval=FALSE}
+afs_design_recommend(eval, rule = "minimax")
+```
+
+## 11.2 Weighted utility
+
+Weighted utility can be useful when cost and precision must be combined, but the weights are value judgments. The package therefore requires the researcher to supply them.
+
+```{r eval=FALSE}
+afs_design_recommend(
+  eval,
+  rule = "weighted",
+  weights = c(power = 0.45, sed = 0.25, failure_rate = 0.10, cost = 0.20)
+)
+```
+
+The weights, metric directions, transformations, constraints, and practical tolerance are retained in the result. The package does not choose these values from the data.
+
+# 12. Practical equivalence
+
+Two designs can differ numerically without differing enough to justify a logistical change. `practical_tolerance` expands the returned alternative set when designs are close on decision-relevant metrics. The warning `AFS_W_MODEL_EQUIVALENCE` indicates that the data and declared rule do not justify a unique winner.
+
+This is especially important when Monte Carlo uncertainty is comparable to the observed difference between designs. If estimated power is 0.842 versus 0.847 and each estimate has MCSE around 0.01, reporting one layout as decisively superior would be misleading.
+
+# 13. Three complete agronomic examples
+
+## 13.1 Wheat breeding: spatial precision and selection
+
+The scientific target is top-five genotype selection. Generate multiple row-column and alpha-lattice candidates for the same field capacity. Draw Matérn range, sill, nugget, and anisotropy from the bootstrap distribution of a previous trial. Simulate genotype truth independently of the future randomization. Fit the same genotype analysis to every candidate. Summarize top-five recovery, mean PEV, mean SED, failure rate, and plot cost. Return the Pareto set rather than declaring one design superior solely because its mean PEV is smallest.
+
+## 13.2 Maize fertilization: treatment-test power
+
+The scientific target is evidence for the planned nitrogen response over an agronomically relevant effect size. Generate RCBD and row-column candidates with the same treatment set and comparable plot count. Evaluate null scenarios for type-I error and non-null scenarios for power. Add directional AR1-like field variation aligned with crop rows. Report power, false-positive rate, bias, coverage, and fit failures. If power differences are practically negligible, retain the simpler design.
+
+## 13.3 Soybean p-rep: resource-limited selection
+
+The scientific target is rank accuracy with limited field capacity. Generate p-rep alternatives that vary in the proportion of repeated genotypes and check allocation. Simulate a distribution of genetic variance and spatial variation. Report probability of recovering the true top decile, PEV distribution, cost, and failed-fit rate. Use a weighted decision only if the breeding program supplies explicit relative value for selection accuracy and plot cost.
+
+# 14. Monte Carlo precision and computational planning
+
+Large `n_sim` values reduce simulation noise but do not repair a poorly specified truth model. The first priority is a scientifically defensible distribution of truth states. A pilot run can identify failure modes and estimate the approximate MCSE before committing to a larger simulation.
+
+For a probability near 0.8, 1000 independent successful replicates yield an MCSE around 0.013. Increasing to 4000 reduces it to roughly 0.006. This square-root relationship means that doubling precision requires about four times as many replicates. Parallel execution can reduce elapsed time but must use reproducible RNG streams.
+
+`parallel=TRUE` does not change the estimand. Seed streams are generated deterministically and retained, allowing a failed replicate to be reproduced serially.
+
+# 15. Failure accounting
+
+A future design that produces frequent singular or nonconvergent fits is not equivalent to a design whose successful subset performs well. The evaluation therefore stores attempted, successful, and failed counts. Failure rate can itself be a decision metric.
+
+Different candidates can fail on different truth states. Paired truth identifiers make this visible. An analysis should not delete the difficult truth states separately for each candidate and then compare the favorable survivors.
+
+# 16. What this release does not infer
+
+Simulation does not prove that the future season will follow the simulated covariance. Power is conditional on the declared truth distribution and analysis rule. A Pareto-efficient design is not universally optimal. Weighted utility is not objective when its weights encode stakeholder values. A spatial model fitted to one previous field does not automatically define the future field.
+
+The role of the package is to make these assumptions inspectable and to quantify consequences under them.
+
+# 17. Reporting checklist for simulation studies
+
+Report the field capacity and geometry, design families, randomization constraints, treatment or genetic truth, spatial covariance family and parameter distribution, response family/link, number of attempted and successful simulations, RNG strategy, analysis rule, target estimand, decision metrics, MCSE or simulation intervals, failure rates, pairing of truth states across candidates, decision rule, weights or minimax target when applicable, practical tolerances, backend versions, and frozen input/output hashes.
+
+# 18. Compact function guide
+
+| Question | Function | Key retained information |
+|---|---|---|
+| Generate a residual spatial field | `afs_simulate_spatial()` | covariance truth, anisotropy, seeds |
+| Combine field-error components | `afs_simulate_field()` | component truth and ratios |
+| Generate a complete experiment | `afs_simulate()` | latent truth, spatial and response noise |
+| Generate one candidate layout | `afs_simulate_design()` | incidence, seed, provenance |
+| Estimate operating characteristics | `afs_power()` | attempted/successful, MCSE, failures |
+| Generate many feasible layouts | `afs_design_candidates()` | accepted/rejected candidates |
+| Compare layouts fairly | `afs_design_evaluate()` | paired truth IDs and metric distributions |
+| Make a transparent decision | `afs_design_recommend()` | constraints, rule, alternatives, rationale |
+
+# 19. Technical notes on covariance simulation
+
+The native Gaussian path builds a covariance matrix on the declared coordinates and checks that it is positive semidefinite within numerical tolerance. Simulation then uses an eigen decomposition. This path is intentionally transparent and is most useful for teaching, validation, and moderate fields. Specialized backends may be preferable for very large grids.
+
+A nugget can refer to microscale or independent residual variation depending on the model contract. The simulation output keeps the decomposition explicit so a later analysis does not need to infer which component was used.
+
+# 20. Technical notes on design comparison
+
+A design comparison is meaningful only when treatment sets, scientific targets, and resource accounting are compatible. Equal plot count is one possible constraint, but it is not always the relevant one. Labor, seed availability, repeated checks, machinery width, and border requirements can change the feasible set.
+
+The recommendation object therefore stores the candidate table before and after feasibility constraints. A constraint should never disappear merely because it removes the numerically best statistical candidate.
+
+# 21. Suggested validation experiments for developers
+
+Developer-side validation should include covariance recovery from repeated native simulations, exact seed reproducibility, agreement of simple native design incidence with hand-constructed fixtures, `FielDHub` incidence cross-checks where installed, analytical Gaussian power comparisons in balanced iid special cases, identical-design equality under paired evaluation, Pareto hand fixtures, minimax direction checks, weighted-rule row-order invariance, failure-accounting identities, and repeated deterministic archive generation.
+
+
+# 22. Operating-characteristic matrix for field-trial decisions
+
+A useful simulation study should declare the operating characteristic before the first replicate is generated. The same simulated experiment can support several questions, but those questions do not share a denominator or interpretation automatically. In a treatment trial, power refers to the probability of rejecting a specified null hypothesis under a declared alternative. In a breeding trial, selection accuracy can refer to recovery of the true best genotype, the true top-k set, or the correlation between true and estimated genetic merit. In a prediction problem, RMSE and interval coverage refer to a prediction target whose support must be stated explicitly.
+
+`afs_power()` therefore treats the target as part of the simulation contract rather than as a post hoc label. For each metric, the output should retain the number of attempted simulations, the number that produced a valid analysis, the number entering the metric, and the Monte Carlo standard error when a probability is estimated. This accounting prevents a difficult model from appearing artificially favorable simply because failed fits disappeared from the analysis set.
+
+A practical design-evaluation table may contain columns such as:
+
+| Metric | Direction | Scientific meaning | Required truth |
+|---|---|---|---|
+| power | higher | detection of a declared effect | null/alternative effect |
+| type-I error | target near alpha | false positive control | null effect |
+| mean PEV | lower | prediction uncertainty | prediction target |
+| mean SED | lower | pairwise precision | treatment/genotype estimand |
+| coverage | target near nominal | interval calibration | true target value |
+| rank accuracy | higher | ordering recovery | true ranking |
+| top-k recovery | higher | selection success | true top-k set |
+| bias | closer to zero | systematic estimation error | true parameter |
+| RMSE | lower | overall prediction/estimation error | true parameter/prediction |
+
+A single scalar should not replace this matrix unless the user explicitly defines a utility function. The package therefore keeps raw operating characteristics available even after a recommendation is produced.
+
+# 23. Paired truth states and variance reduction
+
+When two candidate designs are evaluated independently, differences in their estimated operating characteristics contain both a design effect and Monte Carlo noise caused by different simulated fields. `paired_truth = TRUE` reduces this noise by exposing each candidate to the same latent spatial realization, genetic truth, treatment truth, response-family parameters, and other declared truth components whenever the candidate geometry permits a valid mapping.
+
+This pairing is analogous to a paired experimental comparison. For simulation state \(s\), let \(M_{As}\) and \(M_{Bs}\) denote a metric for designs A and B under the same truth. The scientifically useful contrast is
+
+\[
+D_s=M_{As}-M_{Bs}.
+\]
+
+The distribution of \(D_s\) isolates how the designs respond differently to the same spatial challenge. Reporting only the two marginal means discards this information. `afs_design_evaluate()` therefore retains truth identifiers so a developer or reviewer can reconstruct paired contrasts.
+
+Pairing is not always possible. A candidate may have a different number of plots, a different field extent, or a geometry that cannot support the same latent process without changing its interpretation. In that case the evaluation metadata should record why pairing was unavailable rather than pretending the truth states were identical.
+
+# 24. Spatial uncertainty should be a distribution, not one fitted map
+
+A future-design decision based on one estimated covariance range or one smoothed surface can be unstable. The previous trial provides uncertain information about nugget, range, anisotropy, smoothness, field trend, and sometimes the magnitude of genetic or treatment variation. Release 0.9.0 is therefore designed to consume a distribution of plausible truth states.
+
+Three sources are particularly useful:
+
+1. a parametric scenario grid defined before analysis;
+2. bootstrap distributions from `afs_variogram_boot()`, `afs_model_boot()`, or related objects;
+3. posterior draws from the Bayesian layer, after converting them into simulation-compatible covariance parameters.
+
+These sources answer different questions. A scenario grid explores sensitivity to scientifically chosen possibilities. Bootstrap draws approximate repeated-sample uncertainty under a fitted model. Posterior draws represent uncertainty conditional on priors and the observed data. They should not be merged without preserving their provenance.
+
+For each truth state, the simulator should retain the covariance family, parameterization, anisotropy settings, response distribution, treatment/genetic truth, and seed. If a truth state is inadmissible for a candidate design, that failure belongs in the evaluation record.
+
+# 25. Design feasibility precedes statistical performance
+
+A design cannot be recommended merely because its simulated power is high. Agronomic field trials operate under constraints on field capacity, machinery width, irrigation sectors, border rows, seed availability, check frequency, block size, labor, destructive sampling, and sometimes minimum replication for regulatory or breeding decisions.
+
+`AfsDesignTarget` and `afs_design_recommend()` therefore separate feasibility from utility. The recommended sequence is:
+
+**candidate generation -> hard feasibility filters -> operating-characteristic evaluation -> Pareto screening -> declared decision rule -> near-equivalent alternatives.**
+
+Hard constraints should be evaluated before weighted scoring. A design exceeding the available number of plots should not become competitive because a high simulated power compensates numerically for the capacity violation. Similarly, a p-rep layout requiring more seed of an elite genotype than is available should be marked infeasible, not merely expensive.
+
+Soft constraints, such as preference for simpler field operations, can enter a cost or utility model if the user supplies an interpretable scale. The package should preserve those weights as value judgments rather than presenting them as statistical facts.
+
+# 26. Pareto, minimax, and weighted recommendation answer different questions
+
+A Pareto set contains candidates for which no other feasible design is at least as good on every selected metric and strictly better on at least one. Pareto screening is attractive when the analyst does not want to impose exchange rates between power, PEV, cost, and rank accuracy. It returns a set, not necessarily a single winner.
+
+Minimax is appropriate when protection against a poor spatial scenario is central. A candidate can be favored because its worst-case performance is better, even if its mean performance is not the highest. This is particularly relevant when the covariance range or anisotropy direction is uncertain and the field program values reliability across years more than the best expected outcome in one assumed field.
+
+Weighted utility is useful when stakeholders can declare trade-offs. For metric \(j\), after transforming it to a common increasing-utility scale \(u_j\), a generic score can be written as
+
+\[
+U_i=\sum_j w_j u_{ij}, \qquad w_j\ge 0,\quad \sum_j w_j=1.
+\]
+
+The weights are not estimated from the trial. They represent preferences. A reproducible report must therefore list the weights, transformations, metric directions, and any practical-equivalence tolerance. If the ranking changes markedly under plausible alternative weights, that sensitivity is itself a decision result.
+
+# 27. Practical equivalence and near-optimal designs
+
+Simulation output often separates candidates by tiny numerical differences that have no operational consequence. Suppose two row-column designs have power estimates of 0.861 and 0.858 with Monte Carlo standard errors near 0.008. Declaring the first design uniquely superior would overstate the evidence.
+
+Release 0.9.0 therefore allows practical tolerance around decision metrics. A useful report can distinguish:
+
+- statistically or computationally distinguishable candidates;
+- practically equivalent candidates;
+- dominated candidates;
+- infeasible candidates.
+
+Near-equivalent alternatives are valuable because field logistics may favor a design that is slightly less efficient numerically but substantially easier to randomize, plant, harvest, or explain to collaborators.
+
+# 28. Validation scenarios for simulation and design recommendation
+
+Developer validation should contain frozen scenarios where the expected qualitative behavior is known. Examples include:
+
+1. **No spatial variation.** Spatially elaborate designs should not receive artificial advantages merely because the analysis portfolio includes spatial models.
+2. **Strong row gradient.** Row-column blocking should improve precision relative to an otherwise comparable layout that ignores the gradient.
+3. **Short-range patchiness.** Designs distributing close relatives or treatments across the field should be less vulnerable to local patches.
+4. **Long-range trend.** Larger-scale blocking or smooth spatial adjustment should become important.
+5. **Strong anisotropy.** Candidate orientation should matter when rows align with the dominant correlation direction.
+6. **High nugget.** Gains from sophisticated spatial structure should shrink as local unpredictable noise dominates.
+7. **Sparse seed availability.** p-rep or augmented structures can remain feasible where uniform replication is impossible.
+8. **Null treatment effect.** Type-I error should remain close to the declared alpha within Monte Carlo uncertainty.
+9. **Known best genotype.** Top-k recovery should increase as genetic signal-to-noise ratio increases.
+10. **Deliberate backend failure.** Failure counts should rise without changing the attempted denominator or silently resampling until success.
+
+These tests are more informative than checking that a function merely returns a data frame.
+
+# 29. Reporting a simulation-based design decision
+
+A complete methods description should state the field geometry, candidate families, generation constraints, truth-state source, covariance parameterization, response family, number of truth states, number of simulations per state, random-seed policy, analysis portfolio, target estimands, operating metrics, failure policy, feasibility rules, recommendation rule, metric direction, cost assumptions, and practical-equivalence threshold.
+
+Results should separate operating characteristics from the final decision. For example, first report power, PEV, SED, coverage, rank accuracy, and failure rates by candidate. Then describe Pareto membership or worst-case performance. Finally state why one design or a small set of designs is recommended under the declared decision rule.
+
+A recommendation can legitimately be inconclusive. If several candidates remain practically equivalent across plausible spatial states, the report should say so and allow logistics or agronomic judgment to determine the final choice.
+
+# 30. Reproducible simulation checklist
+
+Before a simulation study is treated as evidence, verify that:
+
+- the design object reflects the intended randomization;
+- truth is stored separately from observed/simulated response;
+- all stochastic stages have reproducible seeds;
+- covariance parameters use documented units and parameterizations;
+- anisotropy orientation follows the field coordinate convention;
+- the same truth states are reused across candidates when paired comparison is claimed;
+- failed fits remain in the accounting;
+- Monte Carlo standard errors are reported for probabilities;
+- response-family assumptions match the estimand;
+- selection accuracy uses the frozen truth ranking;
+- feasibility is evaluated before utility;
+- user-supplied weights are retained in the audit trail;
+- practical-equivalence rules are stated before interpreting tiny differences;
+- heavy examples are precomputed with provenance rather than rerun during vignette rendering.
+
+
+# 31. Final perspective
+
+The 0.9.0 decision layer changes the package from a framework that analyzes an existing trial into one that can evaluate a future trial without pretending the future is known. The key safeguard is not the number of simulated datasets. It is the preservation of design semantics, truth, uncertainty, paired comparisons, failures, and value judgments from the first generated field to the final recommendation.

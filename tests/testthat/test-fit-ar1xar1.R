@@ -1,0 +1,31 @@
+test_that("native AR1xAR1 retains declared random block covariance", {
+  set.seed(260831)
+  z <- expand.grid(row=1:5,col=1:5); z$plot_id <- paste0("p",seq_len(nrow(z))); z$block <- factor(z$row); z$genotype <- factor(rep(LETTERS[1:5],times=5)); z$yield <- 30 + as.numeric(z$genotype)*.4 + rnorm(nrow(z),sd=.5)
+  d <- afs_data(z,"yield","plot_id",row="row",col="col",block="block",genotype="genotype")
+  des <- afs_design(d,"custom",block="block",genotype="genotype",fixed="genotype",random="block")
+  m <- afs_fit_ar1xar1(yield ~ genotype,d,des,spec=afs_ar1xar1(),engine="native_profile",control=list(maxit=80))
+  expect_s3_class(m,"afs_model")
+  expect_true(abs(m$rho_row) < 1 && abs(m$rho_col) < 1)
+  expect_true("block" %in% names(m$fit$random_variances))
+  expect_true(m$fit$random_variances[["block"]] > 0)
+})
+
+test_that("random role cannot also be fixed in AR1xAR1 formula", {
+  data(afs_wheat_grid)
+  d <- afs_data(afs_wheat_grid,"yield","plot_id",row="row",col="col",block="block",genotype="genotype")
+  des <- afs_design(d,"rcbd",block="block",genotype="genotype",fixed="block",random="genotype")
+  expect_error(afs_fit_ar1xar1(yield ~ block + genotype,d,des),class="AFS_E_DESIGN_INCONSISTENT")
+})
+
+test_that("profile retains failed candidates and best fit", {
+  set.seed(1)
+  z <- expand.grid(row=1:4,col=1:4); z$plot_id <- paste0("p",1:16); z$g <- factor(rep(1:4,times=4)); z$y <- rnorm(16)
+  d <- afs_data(z,"y","plot_id",row="row",col="col",genotype="g")
+  des <- afs_design(d,"custom",genotype="g",fixed="genotype")
+  m <- afs_fit_ar1xar1(y ~ g,d,des,control=list(maxit=40))
+  p <- afs_ar1xar1_profile(m,rho_row=c(0,.3),rho_col=c(0,.3),refine=FALSE)
+  expect_s3_class(p,"afs_ar1xar1_profile")
+  expect_true(nrow(p$table)==4)
+  expect_true(is.finite(p$best$objective))
+  expect_s3_class(afs_ar1xar1_diagnose(m,p),"afs_ar1xar1_diagnostic")
+})

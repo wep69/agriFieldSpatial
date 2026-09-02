@@ -1,0 +1,26 @@
+# R package artifacts
+*.tar.gz
+*.Rcheck/
+*.Rproj.user/
+.Rproj.user
+.Rhistory
+.RData
+.Ruserdata
+doc/
+docs/
+Meta/
+# validation and release local
+_validation/
+release/
+cheatsheet/
+# snapshots
+agriFieldSpatial_*_source_snapshot.*
+# temp
+_validation/tmp/
+_validation/logs/
+_validation/builds/
+_validation/checks/
+_validation/libs/
+# IDE
+.vscode/
+.idea/

@@ -1,0 +1,10 @@
+test_that("residual map preserves plot IDs and backend residual values", {
+  d <- data.frame(plot=1:12,block=rep(1:3,each=4),row=rep(1:3,each=4),col=rep(1:4,3),trt=rep(letters[1:4],3),y=c(4,5,6,7,5,6,7,8,4.5,5.4,6.7,7.4))
+  x <- afs_data(d,"y","plot",row="row",col="col",block="block",treatment="trt")
+  des <- afs_design(x,"rcbd",block="block",treatment="trt")
+  m <- afs_fit_classical(y ~ block + trt,x,des)
+  p <- afs_residual_map(m)
+  md <- attr(p,"afs_residual_data")
+  expect_identical(md$plot_id,as.character(d$plot))
+  expect_equal(md$residual,as.numeric(residuals(m$fit)),tolerance=1e-12)
+})

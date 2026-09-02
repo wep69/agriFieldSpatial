@@ -1,0 +1,568 @@
+---
+title: "Model Portfolios and Precision Gain in Agricultural Field Trials"
+output: rmarkdown::html_vignette
+vignette: >
+  %\VignetteIndexEntry{Model Portfolios and Precision Gain in Agricultural Field Trials}
+  %\VignetteEngine{knitr::rmarkdown}
+  %\VignetteEncoding{UTF-8}
+bibliography: references.bib
+---
+
+> **Release:** `agriFieldSpatial` 0.6.0  
+> **Scope:** auditable comparison of already fitted classical, mixed, and spatial models.  
+> **Rule:** absence of a spatial winner is a valid scientific result.
+
+# 1. Why this vignette exists
+
+By version 0.5.0, `agriFieldSpatial` can fit several defensible descriptions of a field experiment: a design-based classical model, a mixed baseline, explicit row/column effects, a separable AR1 by AR1 residual model, a two-dimensional P-spline, a continuous-space geostatistical model, and advanced SPDE or spatial-GLMM routes. The difficult question is no longer whether software can fit a spatial model. The difficult question is whether the spatial model improves the analysis in a way that is relevant to the scientific estimand.
+
+A smallest-AIC rule is not sufficient. Models can use different likelihoods, fixed-effect structures, response distributions, prediction targets, and validation tiers. Likewise, residual variance is not the same quantity as the uncertainty of a genotype comparison. A model may remove visible spatial pattern while changing treatment precision very little.
+
+Release 0.6.0 therefore introduces two connected functions:
+
+- `afs_compare()` constructs a criterion-aware scorecard and an equivalence/Pareto set;
+- `afs_precision_gain()` reports what changed for explicitly named precision quantities.
+
+The objective is to make model escalation auditable rather than automatic.
+
+# 2. Learning objectives
+
+After this vignette, the reader should be able to:
+
+1. distinguish model fit from scientific precision;
+2. identify when likelihood criteria are comparable;
+3. understand why REML likelihoods are not compared across different fixed effects;
+4. interpret a Pareto/non-dominated candidate set;
+5. retain a non-spatial baseline when spatial gains are negligible;
+6. separate residual-variance reduction from SED, PEV, interval-width, CV, and heritability gains;
+7. interpret missing comparison metrics as unavailable evidence rather than automatic failure;
+8. explain why Tier-2 models should not become automatic winners merely because they fit;
+9. preserve the comparison routing log in a report or manuscript;
+10. connect this release to the BLUE/BLUP and heritability workflow in the next vignette.
+
+# 3. Public functions
+
+| Function | Main question |
+|---|---|
+| `afs_compare()` | Which fitted paradigms remain defensible under comparable evidence? |
+| `afs_precision_gain()` | How much did the candidate change each declared precision quantity? |
+| `afs_rank_stability()` | Did the ranking of adjusted entries change materially? |
+| `afs_sed()` | How uncertain are pairwise adjusted differences? |
+| `afs_pev()` | How uncertain are random-effect predictions? |
+| `afs_heritability()` | What named trial-precision definition is being reported? |
+
+# 4. Start with a scientific baseline
+
+A comparison needs an explicit reference. For a randomized field trial, the reference should usually reflect the design before adding a spatial correction.
+
+```r
+data(afs_wheat_grid)
+
+field <- afs_data(
+  afs_wheat_grid,
+  response = "yield",
+  plot_id = "plot_id",
+  row = "row",
+  col = "col",
+  block = "block",
+  genotype = "genotype"
+)
+
+design <- afs_design(
+  field,
+  type = "rcbd",
+  block = "block",
+  genotype = "genotype",
+  fixed = c("block", "genotype")
+)
+
+m_classical <- afs_fit_classical(
+  yield ~ factor(block) + factor(genotype),
+  data = field,
+  design = design
+)
+```
+
+The baseline is not assumed to be correct because it is simple. It is retained because it represents the randomization/design logic against which added spatial structure must earn its complexity.
+
+# 5. Fit candidate paradigms for a common estimand
+
+A candidate portfolio might include row/column effects, AR1 by AR1, SpATS, or a continuous-space covariance. The exact set depends on field geometry, experimental design, response distribution, and the scientific target.
+
+```r
+# Optional backends; examples are not executed during routine checks.
+
+m_rowcol <- afs_fit_rowcol(
+  yield ~ factor(block) + factor(genotype),
+  field,
+  design
+)
+
+m_ar1xar1 <- afs_fit_ar1xar1(
+  yield ~ factor(block) + factor(genotype),
+  field,
+  design
+)
+
+m_spats <- afs_fit_spats(
+  response = "yield",
+  genotype = "genotype",
+  data = field,
+  design = design,
+  genotype_as = "fixed"
+)
+```
+
+A portfolio should not include every available backend. It should include models that represent plausible alternative explanations of remaining field heterogeneity.
+
+# 6. The comparability gate comes before ranking
+
+`afs_compare()` first asks whether a criterion has the same statistical meaning for the candidates.
+
+```r
+cmp <- afs_compare(
+  classical = m_classical,
+  rowcol = m_rowcol,
+  ar1xar1 = m_ar1xar1,
+  spats = m_spats,
+  baseline = "classical"
+)
+
+cmp$table
+cmp$selected
+cmp$routing_log
+```
+
+Likelihood-based criteria require particular care. If two Gaussian mixed models were fitted by REML with different fixed-effect structures, their REML likelihoods should not be treated as directly comparable. The package rejects that comparison rather than silently calculating a table that looks authoritative.
+
+```r
+# This is intentionally guarded when fixed structures differ under REML.
+# afs_compare(m0 = reml0, m1 = reml1, criteria = "aicc")
+```
+
+If ML comparison is scientifically required, refit the candidate set explicitly under a common fixed-effect comparison framework.
+
+# 7. The scorecard is deliberately incomplete when evidence is unavailable
+
+A model may provide log-likelihood and residuals but no defensible PEV. Another may provide generalized heritability but no directly comparable likelihood. `afs_compare()` retains those cells as `NA`.
+
+This behavior is intentional. Missing PEV is not evidence of poor PEV. Missing cross-validation is not evidence that prediction is bad. It means that the requested evidence was not obtained on a compatible scale.
+
+A useful report therefore includes both the scorecard and the pattern of missingness in that scorecard.
+
+# 8. Pareto logic rather than one-dimensional winner logic
+
+Suppose one candidate has the smallest CV-RMSE, a second has the smallest mean SED, and both remove residual spatial signal. Neither dominates the other on every relevant quantity.
+
+The Pareto set consists of eligible candidates for which no other eligible model is at least as good on every decision criterion and strictly better on at least one. Release 0.6.0 uses a metric in the decision rule only when that metric is finite for every eligible candidate. A partially available metric remains visible in the scorecard, but cannot create an advantage for the model that failed to provide it. This is a useful default because field-trial analyses often contain genuine trade-offs.
+
+```r
+cmp_pareto <- afs_compare(
+  baseline = m_classical,
+  spatial = m_spats,
+  ar1 = m_ar1xar1,
+  criteria = c("convergence", "cv", "residual_spatial", "sed"),
+  mode = "pareto"
+)
+```
+
+If more than one candidate remains non-dominated, `AFS_W_MODEL_EQUIVALENCE` is raised. The warning is not a failure. It is a reportable scientific conclusion.
+
+# 9. Scientific mode can retain the baseline
+
+The package philosophy does not assume that a more complicated spatial model must replace the baseline. If the baseline remains in the equivalent set and the spatial candidate does not provide a material gain in the declared target, the decision can be recorded as `retain_baseline_equivalent`.
+
+This is especially important in trials where field heterogeneity is weak or already controlled effectively by blocking and randomization.
+
+# 10. Explicit weighted ranking is a user decision
+
+Some projects have a predeclared utility function. For example, a breeding program may decide that average SED and top-10 rank stability are more important than prediction RMSE. In that case `mode = "user_weighted"` is available, but the weights must be supplied explicitly.
+
+```r
+cmp_weighted <- afs_compare(
+  lmm = m_classical,
+  spatial = m_spats,
+  criteria = c("sed", "residual_spatial", "rank_stability"),
+  mode = "user_weighted",
+  weights = c(sed = 0.5, residual_spatial = 0.2, rank_stability = 0.3)
+)
+```
+
+The package does not infer those weights from the data because doing so would mix scientific priorities with statistical fitting.
+
+# 11. Precision gain is a vector, not one percentage
+
+`afs_precision_gain()` compares a candidate to a declared reference and reports each metric separately.
+
+```r
+gain <- afs_precision_gain(
+  model = m_spats,
+  reference = m_classical,
+  metrics = c(
+    "sed",
+    "interval_width",
+    "residual_variance"
+  )
+)
+
+gain$table
+```
+
+For lower-is-better quantities, such as SED, PEV, RMSE, interval width, and residual variance, a positive gain means a reduction. For higher-is-better quantities, such as heritability, a positive gain means an increase.
+
+The direction is stored in the returned table so the sign cannot be interpreted without its definition.
+
+# 12. Residual variance reduction is not automatically inferential gain
+
+Consider two models:
+
+- Model A reduces residual variance by 25%;
+- Model B reduces average SED by only 2%.
+
+It is inappropriate to report “25% precision gain” if the scientific target is a genotype contrast. The 25% number describes the residual component, not necessarily the uncertainty of genotype comparisons.
+
+This distinction is central to release 0.6.0.
+
+# 13. SED is often more directly connected to treatment comparison
+
+For fixed adjusted treatment/genotype effects, the standard error of a difference is derived from the covariance matrix of adjusted estimates:
+
+\[
+\operatorname{SED}_{ij} =
+\sqrt{\operatorname{Var}(\hat\theta_i) +
+      \operatorname{Var}(\hat\theta_j) -
+      2\operatorname{Cov}(\hat\theta_i,\hat\theta_j)}.
+\]
+
+The average SED summarizes one aspect of the precision of pairwise comparisons, but the full distribution is often more informative in augmented or unbalanced experiments.
+
+```r
+# When the fitted backend exposes adjusted-estimate covariance:
+# mean_sed <- afs_sed(m_spats, "genotype", summary = "mean")
+```
+
+# 14. PEV is a random-effect prediction quantity
+
+For random genotype effects, prediction-error variance is conceptually different from the variance component of the genotypes themselves. `afs_pev()` never substitutes one for the other.
+
+A backend that provides BLUPs but not defensible PEV can still be useful for prediction, but reliability and Cullis-type summaries cannot be manufactured from that fit.
+
+# 15. Heritability is definition-dependent
+
+The package never prints a generic unlabeled `H2`. The requested method must identify the definition, such as mean reliability, Cullis-type trial precision, or the generalized SpATS measure based on the Oakey framework [@Oakey2006]. The SpATS function `getHeritability()` explicitly implements that generalized definition for random genotype effects [@RodriguezAlvarez2018].
+
+This matters because two valid heritability summaries can differ while answering different questions.
+
+# 16. Rank stability is a separate scientific outcome
+
+A spatial correction may leave average genotype precision nearly unchanged while modifying the rank order of entries in parts of the field. Conversely, the rank order can remain extremely stable even when standard errors improve.
+
+```r
+ranks <- afs_rank_stability(
+  baseline = m_classical,
+  spatial = m_spats,
+  reference = "baseline",
+  metrics = c("spearman", "kendall", "top_k_overlap", "rank_change"),
+  k = 10
+)
+
+ranks$summary
+```
+
+A breeding program should decide whether the top-k set, global rank concordance, or magnitude of rank changes is the relevant decision criterion.
+
+# 17. A wheat portfolio example
+
+A defensible teaching workflow is:
+
+1. validate the RCBD semantics;
+2. fit the classical design baseline;
+3. inspect residual spatial signal;
+4. fit row/column, AR1 by AR1, and SpATS candidates only if justified;
+5. compare convergence and residual spatial signal;
+6. compare treatment/genotype precision when the backend exposes comparable covariance information;
+7. inspect rank stability;
+8. retain the simplest equivalent model when added complexity does not change the scientific conclusion.
+
+This sequence is more defensible than fitting six spatial models and reporting the one with the smallest AIC.
+
+# 18. A maize example with continuous-space covariance
+
+For a field with metric coordinates and plausible distance-based dependence, a continuous-space geostatistical model can join the portfolio.
+
+```r
+# geostat <- afs_fit_geostat(
+#   yield ~ factor(block) + factor(treatment),
+#   maize_xy,
+#   design = maize_design,
+#   covariance = "matern",
+#   engine = "native"
+# )
+#
+# afs_compare(
+#   baseline = baseline,
+#   geostat = geostat,
+#   criteria = c("likelihood", "aicc", "residual_spatial")
+# )
+```
+
+Only models sharing the same estimand and likelihood scale should be compared with likelihood criteria.
+
+# 19. A null spatial scenario is an important validation case
+
+Simulation validation for 0.6.0 must include fields generated without spatial dependence. The desired behavior is not to select a spatial model as often as possible. The desired behavior is to avoid false spatial escalation.
+
+A useful operating characteristic is therefore the frequency with which the baseline remains in the equivalent set under a spatial null.
+
+# 20. A strong spatial scenario is a different validation case
+
+Under a known AR1 by AR1 or Matérn field process, the portfolio should identify candidates that reduce remaining residual spatial signal and improve relevant precision quantities. The exact generating model need not always be selected if another candidate gives practically equivalent inferential performance.
+
+That distinction separates model-recovery validation from decision-quality validation.
+
+# 21. Cross-validation must preserve design structure
+
+Randomly assigning individual plots to folds can create information leakage when blocks, rows, or repeated treatment structures must be respected. The comparison layer therefore treats a supplied CV score as valid only when the upstream CV object documents its fold strategy.
+
+Release 0.6.0 does not invent CV folds while comparing already fitted models. Fold creation belongs to the relevant fitting/prediction workflow.
+
+# 22. Likelihood and prediction answer different questions
+
+Likelihood criteria ask how a probabilistic model describes the observed data under a particular parameterization. Cross-validation asks how a fitted procedure predicts held-out observations. SED and PEV describe uncertainty of inferential or predictive estimands.
+
+These quantities can agree, but they need not. The model-portfolio object keeps them in separate columns rather than collapsing them into one dimension by default.
+
+# 23. Validation tier remains visible
+
+A Tier-2 SPDE or spatial GLMM route should not automatically displace a Tier-1 model solely because a criterion is slightly better. The analyst must document why the advanced model is scientifically required and must complete local backend validation.
+
+`afs_compare()` therefore orchestrates fitted results; it does not turn capability tier into a hidden bonus.
+
+# 24. Reporting an equivalent set
+
+A manuscript can state that two models were practically equivalent for the primary estimand while differing in residual spatial description. This is often a stronger conclusion than declaring a winner based on a trivial numerical difference.
+
+A useful table contains model, backend, fixed/random structure, spatial structure, convergence, relevant likelihood criterion, residual spatial diagnostic, SED or PEV, heritability definition, rank stability, and final decision status.
+
+# 25. What 0.6.0 does not yet do
+
+The comparison can accept externally generated stability information, but release 0.6.0 does not generate the bootstrap distribution itself. Robust influence analysis and spatial bootstrap begin in release 0.7.0. Broader Bayesian comparison and posterior uncertainty remain 0.8.0. Design optimization remains 0.9.0.
+
+Therefore, a single fitted-data scorecard should not be described as model-selection certainty.
+
+# 26. Interpretation checklist
+
+Before reporting a spatial model as superior, ask:
+
+- Was the experimental design represented in every candidate?
+- Are the response and estimand scales the same?
+- Are likelihood criteria legitimately comparable?
+- Does the candidate actually improve the precision quantity tied to the scientific objective?
+- Is residual spatial signal materially reduced?
+- Are genotype/treatment rankings stable or substantively changed?
+- Are model warnings, boundaries, and validation tiers acceptable?
+- Is the baseline still practically equivalent?
+
+# 27. Reproducibility
+
+Store the `afs_comparison` object and its `routing_log`, not only a copied table. Store the exact fitted candidate objects or their reproducible fitting scripts. Record backend versions with `afs_capabilities()`. If optional backends are unavailable on another computer, the scorecard should remain interpretable even though the model cannot be refitted there.
+
+# 28. Connection to future design
+
+Precision gain in the observed trial is not automatically the expected gain in a future field. The latter requires simulation across plausible spatial processes and design candidates. That step is intentionally postponed until the simulation/power/design layer.
+
+The 0.6.0 output supplies the empirical quantities that the later design layer will use as calibration targets.
+
+# 29. Final workflow
+
+The recommended release-0.6.0 sequence is:
+
+**design contract -> defensible baseline -> residual diagnosis -> justified candidate fits -> comparable scorecard -> equivalent/Pareto set -> named precision gains -> rank stability -> report the decision and its limits.**
+
+That sequence retains the experimental design as the foundation of the analysis while allowing spatial models to demonstrate their value rather than assuming it.
+
+# Appendix A. Criterion-by-criterion comparison rules
+
+## A.1 Convergence is a gate, not a reward
+
+A candidate that did not converge should not receive credit because another metric happens to be numerically attractive. Convergence is therefore represented as a feasibility dimension. At the same time, a converged model is not automatically scientifically adequate. Convergence means that the numerical procedure reached an accepted solution under its implementation, not that the covariance family or experimental model is correct.
+
+## A.2 Likelihood
+
+Log-likelihood can be informative when models share the same response probability model and are fitted on the same observations. It is not a universal currency. Gaussian ML, Gaussian REML, approximate GLMM likelihood, and posterior criteria should not be placed into one undifferentiated column and ranked numerically.
+
+The 0.6.0 scorecard records values only when the native extractor can identify the quantity. The analyst remains responsible for restricting the candidate set to a scientifically coherent comparison.
+
+## A.3 AIC, AICc, and BIC
+
+AICc is most useful when the number of estimated parameters is not negligible relative to the number of observations. The package computes AICc only when the denominator \(n-k-1\) is positive. If that condition fails, AICc is retained as missing.
+
+BIC imposes a stronger sample-size-dependent complexity penalty. Neither AICc nor BIC is interpreted as a probability that one spatial covariance is true.
+
+## A.4 Cross-validation RMSE
+
+CV-RMSE is a predictive quantity. A smaller value is beneficial when prediction to comparable withheld field units is the goal. It should not be interpreted as a direct test of genotype contrasts. Spatially blocked folds are generally more demanding than random folds because nearby information is not leaked so easily into validation sets.
+
+When two models have CV values from different fold definitions, they should not be compared as though the validation design were the same.
+
+## A.5 Residual spatial signal
+
+The 0.6.0 portfolio can use the magnitude of residual Moran's I as a descriptive criterion when the canonical field supplies a supported neighborhood definition. This criterion asks whether structured spatial dependence remains after fitting.
+
+A value near zero is not proof of independence. It is one residual diagnostic at one spatial scale. Directional variograms and residual maps may still reveal important structure.
+
+## A.6 SED
+
+Mean SED is lower-is-better for pairwise fixed treatment/genotype comparisons, provided the same estimand is used across models. In unbalanced designs, inspect the full distribution rather than relying on one average.
+
+## A.7 PEV
+
+Mean PEV is lower-is-better for random-effect predictions, but only when PEV definitions are comparable. Conditional PEV from one mixed backend and a different posterior variance from a Bayesian model should not be combined without a documented crosswalk.
+
+## A.8 Heritability or reliability
+
+Higher values usually correspond to higher trial-selection precision, but only within a named definition. A generalized SpATS heritability, a mean reliability, and an entry-mean heritability are not interchangeable metrics.
+
+## A.9 Rank stability
+
+Rank stability is not always a higher-is-better objective. A large rank change can be scientifically desirable if the baseline was distorted by a strong field gradient. The scorecard treats high concordance as stability, but the analyst must decide whether stability or scientifically justified correction is the desired interpretation.
+
+# Appendix B. Pareto examples
+
+## B.1 One clear non-dominated candidate
+
+Consider three candidates with comparable mean SED, residual Moran magnitude, and CV-RMSE:
+
+| Model | mean SED | abs residual Moran | CV-RMSE |
+|---|---:|---:|---:|
+| baseline | 2.40 | 0.18 | 4.1 |
+| row-column | 2.12 | 0.08 | 3.9 |
+| spatial | 1.95 | 0.04 | 3.6 |
+
+The spatial candidate dominates the other two on these three declared criteria. If convergence and diagnostics are also acceptable, a unique non-dominated result is possible.
+
+## B.2 Genuine trade-off
+
+| Model | mean SED | abs residual Moran | CV-RMSE |
+|---|---:|---:|---:|
+| AR1xAR1 | 1.90 | 0.06 | 3.9 |
+| SpATS | 2.00 | 0.03 | 3.6 |
+
+Here one model has smaller SED and the other better residual/predictive behavior. A forced winner would hide the trade-off. The correct result is an equivalent/non-dominated set unless a predeclared decision utility resolves it.
+
+## B.3 Baseline remains competitive
+
+| Model | mean SED | abs residual Moran | CV-RMSE |
+|---|---:|---:|---:|
+| baseline | 2.00 | 0.04 | 3.7 |
+| spatial | 1.98 | 0.03 | 3.7 |
+
+The numerical differences are too small to justify a strong scientific claim without uncertainty analysis. The package can retain the baseline in the equivalent set rather than awarding complexity by default.
+
+# Appendix C. Gain formulas
+
+For a lower-is-better metric \(M\), the signed absolute gain is
+
+\[
+G_M = M_{reference} - M_{candidate},
+\]
+
+and percentage gain is
+
+\[
+100\,G_M / |M_{reference}|.
+\]
+
+For a higher-is-better metric such as a named reliability measure,
+
+\[
+G_M = M_{candidate} - M_{reference}.
+\]
+
+This convention means that a positive value always represents improvement according to the declared metric direction.
+
+The package stores candidate, reference, absolute gain, percentage gain, and direction in the same table.
+
+## C.1 Why percentage gain can be unstable
+
+When the reference metric is very close to zero, a percentage can become arbitrarily large. Release 0.6.0 therefore rejects division by an effectively zero reference. The absolute difference should be reported directly in such cases.
+
+## C.2 Interval-width gain
+
+A narrower interval can indicate greater precision only when intervals have the same confidence level, estimand, and construction method. Comparing a 90% Wald interval with a 95% bootstrap interval as though width alone represented precision would be invalid.
+
+# Appendix D. A pre-analysis comparison declaration
+
+Before fitting the portfolio, a reproducible project can record:
+
+1. the baseline model;
+2. the admissible spatial candidate families;
+3. the primary estimand;
+4. which criteria are primary and which are diagnostic;
+5. the CV scheme if prediction is primary;
+6. practical tolerances for equivalence;
+7. whether genotype is fixed or random;
+8. the model validation tier accepted as primary versus sensitivity analysis.
+
+This declaration makes a later `afs_compare()` result much easier to interpret because the candidate set and evidence dimensions were not selected after seeing favorable results.
+
+# Appendix E. Failure handling
+
+A failed candidate remains scientifically informative. The reason can be insufficient replication, boundary correlation, a singular random structure, invalid covariance matrix, poor geometry, or backend failure. The fitting function should preserve the stable condition and backend diagnostic.
+
+`afs_compare()` excludes failed/non-model objects rather than converting a failure to an arbitrarily poor numeric score. Simulation validation in later releases will quantify failure rates by scenario.
+
+# Appendix F. Practical tolerance and bootstrap
+
+A future bootstrap layer can estimate uncertainty around every scorecard quantity. At that stage, practical equivalence can incorporate distributions rather than point estimates alone. For example, an average SED reduction of 1.5% may be negligible if its bootstrap interval spans both modest loss and modest gain.
+
+Until release 0.7.0 generates those distributions, 0.6.0 should be reported as a point-estimate portfolio with explicit limitations.
+
+# Appendix G. Manuscript language
+
+Prefer statements such as:
+
+> The spatial and non-spatial models were compared using only criteria defined on compatible estimands. The spatial candidate reduced the mean standard error of genotype differences and remaining residual spatial association, while genotype ranking was largely stable. The non-spatial baseline was retained in the equivalent set when differences were practically small.
+
+Avoid statements such as:
+
+> The spatial model was best because it had the lowest AIC.
+
+The first formulation identifies the scientific quantities. The second reduces a multi-dimensional analysis to one number.
+
+# Appendix H. Review checklist
+
+A reviewer should be able to reconstruct why each candidate was present, why each criterion was admissible, which models were equivalent, how precision gain was defined, and whether the conclusion depends on one backend. If those questions cannot be answered from the saved objects and report, the model-selection layer is not yet auditable.
+
+# Appendix I. Practical comparison scenarios
+
+## I.1 Weak field heterogeneity
+
+When the residual map is visually quiet, Moran's I is small, and a spatial candidate changes mean SED by less than a predeclared practical tolerance, the design-based baseline can remain the preferred primary analysis. Reporting this result is scientifically valuable because it demonstrates that the randomization and blocking already controlled field heterogeneity adequately for the target estimand.
+
+## I.2 Strong directional gradient
+
+When residual diagnostics reveal a persistent directional gradient, row/column or AR1-based candidates may improve both residual structure and treatment precision. A P-spline can also be competitive. The scorecard should show whether the gain is primarily smoother residual structure, smaller SED, better held-out prediction, or some combination.
+
+## I.3 Irregular field geometry
+
+In irregular coordinates, a continuous-space geostatistical candidate can be more defensible than a lattice AR1 by AR1 model. The portfolio should then exclude lattice models whose geometry assumptions are violated instead of allowing them to fail after fitting.
+
+## I.4 Different answers for different objectives
+
+A model chosen to interpolate a soil fertility surface is not necessarily the model that gives the best genotype contrasts. Prediction CV can dominate the first problem, whereas SED and rank stability can dominate the second. `agriFieldSpatial` therefore treats the scientific target as part of model comparison rather than assuming one universal best model.
+
+# Appendix J. Saved-object audit
+
+A reproducible comparison object should preserve the model names, baseline, criteria requested, criteria actually usable, selected/equivalent set, decision mode, explicit weights when supplied, and the routing log. The fitted candidate objects are retained so that downstream precision or rank summaries can be regenerated without fitting a different model accidentally.
+
+If the object is serialized for a manuscript, also store the package version, backend versions, data hash, and design hash. Those identifiers make it possible to establish that the reported scorecard corresponds to the same canonical field state used to fit the models.
+
+
+## Release continuity note
+
+The 0.9.0 design-decision layer reuses these comparability and metric-direction rules. A future design cannot obtain a favorable score simply because one candidate lacks a difficult precision metric.
+
+# Appendix K. Final release-0.6.0 statement
+
+The model-portfolio layer does not eliminate scientific judgment. It makes that judgment inspectable. The analyst still defines the estimand, admissible candidate set, validation tier, and practical meaning of a gain. The package contributes stable comparability guards, explicit missing evidence, multi-dimensional non-dominance logic, and named precision summaries so that model choice remains connected to the experiment rather than to one convenient statistic.

@@ -1,0 +1,644 @@
+---
+title: "Spatial Bootstrap and Uncertainty in Variograms, Model Selection, Precision, and Ranking"
+output: rmarkdown::html_vignette
+bibliography: references.bib
+vignette: >
+  %\VignetteIndexEntry{Spatial Bootstrap and Uncertainty in Variograms, Model Selection, Precision, and Ranking}
+  %\VignetteEngine{knitr::rmarkdown}
+  %\VignetteEncoding{UTF-8}
+---
+
+# 1. Why ordinary iid plot bootstrap is often wrong
+
+Field-trial observations are not an exchangeable bag of numbers. Their dependence arises from randomization, blocks, rows and columns, repeated field management, and spatial correlation. Resampling individual plots independently can destroy exactly the structure that the analysis is trying to represent.
+
+Version 0.7.0 therefore introduces a dependence-aware bootstrap grammar:
+
+**declare process -> generate/resample at an admissible unit -> preserve plot identity/design metadata -> refit the frozen analysis -> retain failures -> summarize uncertainty.**
+
+The optional `boot` package is a mature reference for bootstrap methodology and implementation [@boot2025], but `agriFieldSpatial` adds field-trial-specific restrictions around resampling units, spatial covariance, common-replicate comparisons, and model-selection denominators.
+
+# 2. Learning objectives
+
+After this vignette, the reader should be able to:
+
+1. distinguish parametric, conditional-spatial, spatial-block, and design-cluster bootstrap;
+2. understand why iid resampling of individual plots is not the default;
+3. reproduce bootstrap replicates through stored seed streams;
+4. inspect and report failed refits rather than dropping them;
+5. quantify variogram-parameter and family-selection stability;
+6. bootstrap an entire frozen model portfolio on the same generated response;
+7. estimate uncertainty in precision gain with paired replicates;
+8. convert genotype rank draws into rank intervals and top-k probabilities;
+9. distinguish “attempted” and “successful” denominators;
+10. recognize what is still not Bayesian posterior uncertainty.
+
+# 3. Baseline data and candidate models
+
+```r
+library(agriFieldSpatial)
+data(afs_wheat_grid)
+
+wheat <- afs_data(
+  afs_wheat_grid,
+  response = "yield",
+  plot_id = "plot_id",
+  row = "row",
+  col = "col",
+  block = "block",
+  genotype = "genotype"
+)
+
+m0 <- afs_fit_classical(
+  yield ~ factor(block) + factor(genotype),
+  wheat
+)
+
+m_geo <- afs_fit_geostat(
+  yield ~ factor(block) + factor(genotype),
+  wheat,
+  covariance = "exponential",
+  engine = "native"
+)
+```
+
+The bootstrap does not search arbitrarily for new formulas. Each routine freezes the relevant scientific recipe before resampling.
+
+# 4. `AfsBootstrapSpec`
+
+```r
+spec <- AfsBootstrapSpec(
+  method = "parametric",
+  resampling_unit = NULL,
+  block_definition = NULL,
+  B = 999,
+  seed = 260901,
+  parallel = FALSE,
+  failure_policy = "retain",
+  store_draws = TRUE,
+  metadata = list(purpose = "teaching example")
+)
+```
+
+The S7 object validates the bootstrap method, replication count, and seed before execution. Large bootstrap results remain S3 because they can contain model objects, response vectors, diagnostic tables, and backend-specific components.
+
+# 5. General parametric bootstrap
+
+```r
+b <- afs_bootstrap(
+  m0,
+  method = "parametric",
+  B = 199,
+  seed = 260901,
+  refit = TRUE
+)
+
+b$status
+b$failures
+```
+
+A parametric replicate is generated from the fitted model according to an engine-specific validated route. The response is put back into a canonical `afs_data` object with the same plot IDs and roles, and the original model recipe is refitted.
+
+The object stores one seed per replicate. Reproducibility therefore does not depend only on one global seed; the seed stream itself is part of the audit trail.
+
+# 6. Conditional-spatial bootstrap
+
+For native geostatistical or AR1×AR1 models with a retained covariance matrix:
+
+```r
+b_spatial <- afs_bootstrap(
+  m_geo,
+  method = "conditional_spatial",
+  B = 199,
+  seed = 260901
+)
+```
+
+This route uses the covariance structure explicitly. It should not be requested from a model that does not retain a validated spatial covariance representation.
+
+The phrase “conditional spatial” in 0.7.0 is intentionally narrow. It does not claim to implement every conditional simulation algorithm available in `gstat`, `geoR`, or `georob`. Unsupported backends fail with a capability condition instead of switching silently to iid residual resampling.
+
+# 7. Spatial-block bootstrap
+
+On a complete rectangular row-column grid, the native default can use toroidal shifts of the residual field:
+
+```r
+b_block <- afs_bootstrap(
+  m0,
+  method = "spatial_block",
+  B = 199,
+  seed = 260901,
+  refit = TRUE
+)
+```
+
+The shift preserves the multiset of residuals and a large part of their local pattern while moving that pattern relative to the treatment layout. If the field is not a complete rectangular grid, an explicit block definition is required rather than inventing missing plots.
+
+An analyst can also provide a block-label column or vector. Resampling then moves residual patterns among compatible spatial clusters.
+
+# 8. Design-cluster bootstrap
+
+```r
+b_cluster <- afs_bootstrap(
+  m0,
+  method = "design_cluster",
+  cluster = "block",
+  B = 199,
+  seed = 260901
+)
+```
+
+This method is appropriate when the main dependence unit is experimental rather than a continuous spatial process. Residual patterns are sampled at the cluster level. Cluster sizes must be compatible so that the generated response remains aligned with the experimental layout.
+
+The design-cluster route is not equivalent to resampling individual plots from within each block.
+
+# 9. Failure policy
+
+Spatial and mixed models can fail in some bootstrap replicates because of boundary estimates, singularity, rank deficiency, optimizer problems, or unsuitable simulated patterns. Those failures are scientifically relevant.
+
+The 0.7.0 rule is:
+
+- every attempted replicate receives an identity and seed;
+- failed replicates remain in the status table;
+- error messages are preserved;
+- success rates are reported;
+- no failed replicate is silently replaced by another draw.
+
+A 60% success rate is not the same as a 100% success rate from 60 retained draws after silently discarding failures.
+
+# 10. Variogram bootstrap
+
+```r
+v <- afs_variogram(m0, n_lags = 8)
+f_exp <- afs_variogram_fit(v, family = "exponential")
+
+vb <- afs_variogram_boot(
+  f_exp,
+  method = "parametric",
+  B = 199,
+  seed = 260901
+)
+
+vb$draws
+vb$selection_frequency
+```
+
+The parameter draws quantify uncertainty in nugget, partial sill, range, and supported shape parameters.
+
+If multiple candidate fits are supplied, each candidate recipe is refitted to every bootstrap empirical variogram. This creates a direct estimate of **family-selection stability**.
+
+# 11. Attempted versus successful variogram selection frequency
+
+Suppose a Matérn candidate converges in 180 of 199 replicates and is selected 120 times. Two valid but different quantities are:
+
+\[
+P_{attempted}(Matern) = \frac{120}{199}
+\]
+
+and
+
+\[
+P_{successful}(Matern) = \frac{120}{180}.
+\]
+
+The first incorporates the instability of the fitting procedure. The second answers the conditional question “when this candidate fit successfully, how often was it selected?” `afs_variogram_boot()` reports both.
+
+This is important because a highly flexible model should not appear superior merely because its failed fits disappeared from the denominator.
+
+# 12. Spatial-block variogram bootstrap
+
+```r
+vb_block <- afs_variogram_boot(
+  f_exp,
+  method = "spatial_block",
+  B = 199,
+  seed = 260901
+)
+```
+
+For the native automatic route, the variogram target itself must form a complete rectangular lattice. That requirement prevents the software from filling missing plots with invented responses. Irregular layouts require a more explicit resampling design and are not coerced into rectangles.
+
+# 13. Model-selection bootstrap
+
+```r
+mb <- afs_model_boot(
+  list(
+    classical = m0,
+    geostat = m_geo
+  ),
+  B = 199,
+  seed = 260901
+)
+
+mb$frequencies
+```
+
+Every replicate starts from the **same generated response** for all candidates. This pairing is essential. If each model were assessed on an independently simulated dataset, between-model differences would be mixed with Monte Carlo differences between datasets.
+
+The candidate set is frozen. The bootstrap therefore measures uncertainty conditional on a predeclared model portfolio, not a new model-search procedure in every replicate.
+
+# 14. Selection versus equivalence frequency
+
+The 0.6.0 comparison layer can retain multiple Pareto/equivalent models. The 0.7.0 bootstrap preserves that concept.
+
+For candidate \(j\), two frequencies can be useful:
+
+- **selection frequency:** fraction of comparable replicates where the candidate is the selected member under the declared rule;
+- **equivalence frequency:** fraction of comparable replicates where the candidate belongs to the retained equivalent/Pareto set.
+
+A model selected 35% of the time but included in an equivalent set 90% of the time should not be reported as “unstable and usually wrong.” The evidence instead suggests that the data often cannot distinguish it sharply from alternatives.
+
+# 15. Precision-gain bootstrap
+
+```r
+pb <- afs_precision_boot(
+  model = m_geo,
+  reference = m0,
+  B = 499,
+  metrics = c("residual_variance", "cv_rmse"),
+  seed = 260901
+)
+
+pb$summary
+```
+
+Candidate and reference are refitted to the same response in each replicate. Let \(G_b\) be the percent gain in bootstrap replicate \(b\). The package summarizes the distribution of \(G_b\), including percentile intervals and the proportion of finite draws where gain is positive.
+
+For a lower-is-better metric such as SED:
+
+\[
+G_b = 100 \times \frac{SED_{ref,b} - SED_{cand,b}}{|SED_{ref,b}|}.
+\]
+
+For higher-is-better metrics such as heritability, the direction is reversed appropriately by `afs_precision_gain()` before bootstrap summarization.
+
+# 16. Why paired precision replicates matter
+
+If a difficult simulated field realization makes both models imprecise, that common difficulty should largely cancel in their difference. Independent candidate/reference simulations would inflate uncertainty in the gain by adding unrelated simulation noise.
+
+The 0.7.0 implementation therefore uses the reference model as the response-generating template and refits both candidate and reference to the same generated data state.
+
+This is an estimand choice and must be documented. Future releases may support additional data-generating references or model-averaged generators, but 0.7.0 does not silently switch generators.
+
+# 17. Rank bootstrap
+
+```r
+rb <- afs_rank_boot(
+  m0,
+  term = "genotype",
+  B = 499,
+  top_k = c(5, 10),
+  seed = 260901
+)
+
+rb$summary
+rb$top_k
+```
+
+For each genotype, the result can report:
+
+- mean rank;
+- median rank;
+- percentile rank interval;
+- mean bootstrap estimate;
+- probability of entering each requested top-k set.
+
+A genotype with observed rank 1 but a 95% bootstrap rank interval from 1 to 12 should not be described as unambiguously superior.
+
+# 18. Top-k probability versus pairwise significance
+
+Breeding decisions are often shortlist decisions. The question may be “Which entries are likely to remain among the top five?” rather than “Which pairwise contrast has p < 0.05?”
+
+Top-k probabilities summarize a decision-relevant feature of rank uncertainty, but they remain conditional on the model and bootstrap generator. They should be reported alongside estimates and PEV/SED when available.
+
+# 19. Parallel execution
+
+```r
+if (requireNamespace("future.apply", quietly = TRUE)) {
+  b_parallel <- afs_bootstrap(
+    m0,
+    B = 999,
+    seed = 260901,
+    parallel = TRUE
+  )
+}
+```
+
+The optional parallel path uses explicit seed streams and future-safe random-number handling. Parallel execution changes computational scheduling, not the scientific resampling unit.
+
+# 20. Three agronomic scenarios
+
+## 20.1 Wheat trial with uncertain short-range spatial dependence
+
+Exponential and Matérn-like candidates fit similarly in the observed dataset. Variogram bootstrap shows that neither family dominates; their selection frequencies are close and both appear frequently in the equivalent set. The report should emphasize model-family uncertainty rather than presenting one covariance family as uniquely correct.
+
+## 20.2 Genotype trial with apparent 18% precision gain
+
+A spatial model reduces mean SED by 18% in the observed fit. Paired bootstrap shows a median gain of 15%, but the lower interval approaches zero. The responsible conclusion is that precision usually improves, while the magnitude is uncertain.
+
+## 20.3 Augmented trial with unstable top entries
+
+The top three adjusted genotype estimates look separated in the original data. `afs_rank_boot()` shows that two of them exchange ranks frequently and several entries have nontrivial top-five probability. Selection decisions should acknowledge that uncertainty rather than treating the original rank order as exact.
+
+# 21. Choosing B
+
+Small values such as `B = 5` or `B = 20` are appropriate only for syntax demonstrations and unit tests. Scientific analyses require enough replicates for the target summary.
+
+For a percentile interval or top-k probability, hundreds to thousands of replicates are commonly more defensible than a few dozen. The exact requirement depends on Monte Carlo precision, computational cost, model failure rate, and how close the decision threshold is.
+
+The report should always state `B`, success count, seed, and bootstrap method.
+
+# 22. Monte Carlo error
+
+A reported bootstrap probability \(\hat p\) based on \(B_s\) successful replicates has Monte Carlo standard error approximately
+
+\[
+SE_{MC} \approx \sqrt{\frac{\hat p(1-\hat p)}{B_s}}.
+\]
+
+This formula is useful for judging whether an apparent difference such as 0.51 versus 0.54 is computationally meaningful. A future simulation/power layer will expose Monte Carlo precision more broadly, but analysts can already use this calculation in reports.
+
+# 23. What a bootstrap cannot solve
+
+Bootstrap uncertainty does not repair:
+
+- a wrong experimental unit;
+- treatment/spatial confounding;
+- an inadmissible covariance model;
+- systematic measurement error;
+- a candidate portfolio chosen after looking only for favorable results;
+- poor model identifiability.
+
+Resampling propagates assumptions. It does not validate them automatically.
+
+# 24. Bootstrap is not a Bayesian posterior
+
+A bootstrap distribution is generated by repeated sampling under an explicit resampling or fitted-model mechanism. A Bayesian posterior combines likelihood and prior information through Bayes' theorem. Similar-looking intervals can have different meanings.
+
+The broader Bayesian spatial layer is deliberately reserved for 0.8.0. Version 0.7.0 does not label bootstrap intervals as credible intervals.
+
+# 25. Reproducibility object anatomy
+
+A bootstrap result retains:
+
+- method;
+- total requested `B`;
+- master seed where supplied;
+- per-replicate seeds;
+- success/failure state;
+- error messages;
+- generated response or refitted model where the route stores it;
+- source model/data hashes;
+- metric draws;
+- denominator definitions;
+- routing log.
+
+These fields make it possible to audit why a frequency differs between two analyses.
+
+# 26. Function-selection guide
+
+| Scientific question | Function |
+|---|---|
+| Refit one model under dependence-aware resampling | `afs_bootstrap()` |
+| How uncertain are variogram parameters/family selection? | `afs_variogram_boot()` |
+| How stable is the model portfolio decision? | `afs_model_boot()` |
+| How uncertain is the gain in precision? | `afs_precision_boot()` |
+| How stable are genotype ranks and top-k membership? | `afs_rank_boot()` |
+
+# 27. Minimum reporting checklist
+
+- [ ] response-generating/reference model specified;
+- [ ] resampling method specified;
+- [ ] experimental/spatial resampling unit specified;
+- [ ] B specified;
+- [ ] master seed and seed policy specified;
+- [ ] attempted and successful replicate counts reported;
+- [ ] failure reasons summarized;
+- [ ] candidate set frozen before `afs_model_boot()`;
+- [ ] paired design documented for precision comparison;
+- [ ] selection and equivalence frequencies distinguished;
+- [ ] rank intervals/top-k probabilities interpreted conditionally;
+- [ ] bootstrap intervals not described as Bayesian credible intervals.
+
+# 28. Integration with the full package grammar
+
+The 0.7.0 uncertainty layer does not replace earlier stages. It comes after a defensible data/design contract, model portfolio, and diagnostic process:
+
+**design -> baseline -> residual diagnosis -> spatial models -> comparison -> influence/sensitivity -> dependence-aware bootstrap.**
+
+This ordering keeps resampling connected to the experimental structure. A bootstrap of a scientifically indefensible model only quantifies uncertainty around an indefensible assumption.
+
+# Final perspective
+
+The main purpose of spatial bootstrap in `agriFieldSpatial` is not to produce more decimal places around one selected model. It is to expose how much of the spatial conclusion survives reasonable repetition of the fitted process or dependence-aware residual structure.
+
+A good 0.7.0 report can therefore say that a variogram family is uncertain, that two spatial models are often equivalent, that the precision gain is usually positive but variable, or that a genotype's apparent top rank is unstable. Those statements are more informative than treating the observed-data winner as certain.
+
+# Appendix A. Mathematical view of the resampling targets
+
+## A.1 Parametric model bootstrap
+
+A Gaussian spatial model can be written schematically as
+
+\[
+y = X\beta + Zu + \varepsilon,
+\]
+
+with covariance
+
+\[
+\operatorname{Var}(y)=V(\theta).
+\]
+
+A parametric bootstrap holds the fitted recipe fixed, generates a new realization using estimated parameters, then refits the recipe to that realization. This propagates sampling variation under the fitted data-generating model. It does not account automatically for uncertainty that comes from choosing the model family itself unless a broader model-bootstrap procedure explicitly examines multiple candidates.
+
+For mixed models, a validated backend simulator can generate both random-effect and residual variability according to its fitted parameterization. For native covariance models, `agriFieldSpatial` can simulate from the retained covariance matrix through a Cholesky factor. If the covariance matrix cannot be aligned or is not sufficiently positive definite, the replicate fails explicitly.
+
+## A.2 Residual-pattern resampling
+
+Spatial-block and design-cluster methods begin from fitted values plus residual patterns. The central assumption is that residual structures can be moved among compatible spatial or experimental units without pretending individual residuals are independent.
+
+A toroidal shift on a complete rectangular grid maps the residual matrix onto itself after cyclic row and column offsets. The multiset of residual values is preserved exactly, and adjacency is substantially preserved, but the residual field is repositioned relative to the treatment layout. This is useful as a sensitivity method for local spatial pattern, not as a universal stationary bootstrap for every irregular field.
+
+# Appendix B. Why the candidate set is frozen
+
+Imagine fitting 20 covariance families to every bootstrap replicate and then allowing different trend formulas, neighborhood definitions, and nugget policies to enter or leave adaptively. The resulting frequency would combine uncertainty in the data with a changing search algorithm. It would be difficult to interpret scientifically.
+
+`afs_model_boot()` therefore treats the observed-data candidate list as part of the analysis plan. Every candidate is asked to refit under the same replicate. This produces a conditional statement:
+
+> Given this declared portfolio and this resampling model, how frequently does each candidate remain selected or equivalent?
+
+This is much easier to audit than an unconstrained search frequency.
+
+# Appendix C. Comparable criteria under resampling
+
+The same comparability rules from `afs_compare()` continue inside bootstrap replicates. For example:
+
+- AIC/AICc/BIC require likelihood quantities that are comparable across the candidate set.
+- REML values are not used to compare different fixed-effect structures unless an explicitly valid comparison is constructed.
+- PEV or SED may be unavailable for some backends; missingness is not turned into a penalty or a perfect score.
+- residual-spatial diagnostics are kept separate from predictive CV quantities.
+
+This prevents bootstrap frequency from legitimizing an invalid original comparison.
+
+# Appendix D. Failure denominators in detail
+
+Suppose 499 model-bootstrap replicates are attempted. Candidate A succeeds 497 times, candidate B 460 times, and a complete comparison is possible in 455 replicates.
+
+A transparent table can report:
+
+| Candidate | Attempted | Candidate successful | Complete comparisons | Selected | Equivalent |
+|---|---:|---:|---:|---:|---:|
+| A | 499 | 497 | 455 | 250 | 420 |
+| B | 499 | 460 | 455 | 205 | 400 |
+
+Selection frequency should use a clearly named denominator. A candidate with a high failure rate may look artificially strong if the analyst reports only its wins among successful fits. The package therefore stores both candidate-success information and complete-comparison counts.
+
+Failure mechanisms themselves should be summarized. Frequent boundary or singularity failures can be evidence that the model is too flexible for the trial size.
+
+# Appendix E. Variogram-parameter distributions
+
+A bootstrap distribution of range can be strongly skewed, especially when the observed trial is not much larger than the fitted practical range. Reporting only mean ± standard error can hide this shape.
+
+For each parameter, useful summaries include median, percentile interval, failure rate, and boundary frequency. For shape parameters such as Matérn smoothness, multimodality can indicate weak identifiability or trade-offs with range and nugget.
+
+Family-selection frequency should be interpreted together with parameter stability. A family selected often but with extreme parameter variation may be less useful scientifically than a slightly less frequent family with stable, interpretable parameters.
+
+# Appendix F. Precision gain as a distribution, not one percentage
+
+Suppose the observed spatial model reports a 22% reduction in mean SED. Bootstrap replicates may produce gains such as 4%, 10%, 15%, 20%, 25%, 35%, and occasionally negative values. The scientifically useful quantities include:
+
+- median gain;
+- 95% percentile interval;
+- probability that gain is positive;
+- probability that gain exceeds a practically relevant threshold, if such a threshold was declared before analysis.
+
+The last quantity is not currently a dedicated argument, but it can be computed from the retained `gain_percent` draws. Analysts should distinguish a threshold chosen from agronomic relevance from one chosen after seeing the bootstrap distribution.
+
+# Appendix G. Rank distributions
+
+For genotype \(g\), let \(R_g^{(b)}\) be the rank in bootstrap replicate \(b\). The package can summarize
+
+\[
+\tilde R_g = \operatorname{median}_b R_g^{(b)}
+\]
+
+and percentile rank limits. A top-k probability is
+
+\[
+\hat P_g(k)=\frac{1}{B_s}\sum_{b=1}^{B_s} I(R_g^{(b)}\le k).
+\]
+
+These quantities are intuitive for selection decisions. They should still be linked to effect estimates because rank instability often occurs among entries with nearly equal performance.
+
+A rank interval is not a confidence interval for a continuous biological parameter. It is a summary of ordering under the stated bootstrap mechanism.
+
+# Appendix H. Bootstrap and augmented designs
+
+Augmented designs contain unreplicated new entries and replicated checks. Naively resampling plots can destroy the special role of checks and produce pseudo-replication of unreplicated entries. A design-aware parametric bootstrap is often preferable because it keeps the original incidence matrix fixed while generating new responses.
+
+If cluster/block resampling is used, the resampling unit should respect the augmented block structure. The analyst should check whether every bootstrap data state still contains the connectivity needed to estimate adjusted entry effects. Failed refits must remain visible.
+
+# Appendix I. Bootstrap and AR1×AR1 fields
+
+For a separable AR1×AR1 model,
+
+\[
+R = R_{row}(\rho_r) \otimes R_{col}(\rho_c).
+\]
+
+Parametric or conditional-spatial simulation can use the retained covariance matrix. This preserves the anisotropic lattice correlation implied by the fitted \(\rho_r\) and \(\rho_c\).
+
+A spatial-block residual bootstrap asks a different question. It preserves observed residual pattern locally without assuming that the fitted AR1×AR1 covariance is the exact data-generating truth. Comparing the two approaches can be informative as a sensitivity analysis, but their distributions should not be pooled as though they were the same resampling model.
+
+# Appendix J. Bootstrap and variogram-family uncertainty
+
+When several covariance families are practically equivalent, bootstrap frequencies can reveal three broad cases.
+
+**Stable family:** one family dominates both selection and equivalence frequencies, and its parameter estimates are stable.
+
+**Equivalent families:** several families often appear in the retained equivalent set and no single family dominates selection. Reporting one “best variogram” would overstate certainty.
+
+**Unstable fitting:** selection frequencies are hard to interpret because one or more candidates frequently fail or hit parameter boundaries. The main conclusion is limited identifiability, not a family winner.
+
+# Appendix K. Computational planning
+
+Bootstrap cost is approximately the cost of one model fit multiplied by the number of candidates and replicates. A model portfolio with six candidates and 999 replicates can require nearly six thousand fits before diagnostics.
+
+A staged strategy is therefore useful:
+
+1. use a small `B` only to test the code path;
+2. benchmark one or two dozen replicates;
+3. freeze the candidate set and compute budget;
+4. run the scientific `B` locally or on an appropriate compute resource;
+5. save the complete bootstrap object and session information;
+6. do not change `B` merely because an interval is inconvenient.
+
+Parallel execution can reduce wall-clock time, but it does not reduce Monte Carlo requirements.
+
+# Appendix L. Reproducible seed policy
+
+The package stores a seed stream generated from the declared master seed. Each replicate therefore has its own explicit seed. This design has several advantages:
+
+- a failed replicate can be reproduced directly;
+- sequential and parallel scheduling can refer to the same replicate identities;
+- diagnostic reruns do not require regenerating unrelated replicates;
+- audit tables can connect an unusual result to the exact simulation seed.
+
+A paper or report normally needs to state the master seed and package version, while the saved analysis object retains the full stream.
+
+# Appendix M. Interpreting Monte Carlo precision
+
+For a probability near 0.5, the approximate Monte Carlo standard error is largest. With 199 successful draws it is about 0.035; with 999 it is about 0.016. Therefore, reporting selection frequencies to three decimal places from 199 draws gives a false impression of precision.
+
+For percentile intervals, Monte Carlo variability also affects endpoint estimates. If endpoints influence a substantive decision, increasing B is preferable to quoting excessive digits.
+
+# Appendix N. Bootstrap result tables for a manuscript
+
+A compact variogram-stability table might contain family, successful/attempted fits, selection frequency, median range, and 95% range interval.
+
+A model-stability table might contain candidate, candidate success rate, selection frequency, equivalence frequency, and median key diagnostic.
+
+A precision table might contain metric, observed gain, bootstrap median gain, 95% interval, and probability of positive gain.
+
+A genotype-selection table might contain adjusted estimate, original rank, bootstrap median rank, rank interval, and top-5/top-10 probability.
+
+The text should emphasize patterns rather than repeat every cell.
+
+# Appendix O. Common mistakes
+
+**Mistake 1:** Resample individual plots because `sample()` is easy. This can destroy spatial/design dependence.
+
+**Mistake 2:** Re-search the entire model universe in every replicate. This changes the scientific question from uncertainty in a declared portfolio to uncertainty in an adaptive search algorithm.
+
+**Mistake 3:** Drop failed fits before computing denominators. This rewards unstable models.
+
+**Mistake 4:** Generate candidate and reference precision replicates independently. This loses pairing and inflates difference uncertainty.
+
+**Mistake 5:** Interpret top-k bootstrap probabilities as posterior probabilities. They are conditional bootstrap frequencies.
+
+**Mistake 6:** Use B=20 for a final 95% interval. Demonstration-scale replication is not analysis-scale replication.
+
+# Appendix P. Classroom exercise
+
+Students can fit a classical and spatial model to the frozen wheat data, calculate observed precision gain, then run a small bootstrap for syntax. Before seeing a larger precomputed result, ask them to predict whether the spatial model will always win and whether the observed top genotype will remain rank 1.
+
+The larger frozen bootstrap result can then be used to discuss selection frequency, equivalent sets, rank intervals, and failed fits. This exercise teaches that spatial modeling decisions have uncertainty of their own.
+
+# Appendix Q. Transition to 0.8.0
+
+Version 0.7.0 propagates uncertainty through frequentist resampling mechanisms. The next release adds Bayesian spatial models where parameter, spatial-field, and predictive uncertainty are represented through posterior distributions under explicit priors.
+
+The two approaches can answer related questions, but the package will keep their semantics distinct. Bootstrap selection frequency will not be relabeled posterior model probability, and posterior credible intervals will not be described as bootstrap intervals.
+
+# Appendix R. Decision-oriented interpretation
+
+Bootstrap output is most useful when linked to a decision that was defined before the final table was inspected. Examples include whether a spatial correction produces a practically meaningful precision increase, whether a genotype should enter a top-k shortlist, or whether two covariance families are distinguishable enough to justify choosing one as a default for prediction.
+
+A practical threshold should be agronomic or operational. For example, a breeding program might regard a 10% reduction in mean SED as meaningful because it changes expected selection precision or equivalent replication requirements. The bootstrap can then estimate the frequency with which the gain exceeds 10%. Choosing the threshold after observing the distribution would turn a confirmatory interpretation into an exploratory one and should be labelled accordingly.
+
+# Appendix S. Saving analysis-scale results
+
+Analysis-scale bootstrap objects can be large because they may retain responses, refitted models, parameter draws, and diagnostic tables. A reproducible workflow should save the object immediately after computation, together with session information and the source snapshot hash. Publication tables should be derived from that saved object rather than rerunning a stochastic analysis each time a document is rendered.
+
+This practice also supports the package vignette policy: expensive examples can be precomputed locally, frozen with seed and metadata, and rendered from lightweight artifacts so that package checks remain practical and deterministic.

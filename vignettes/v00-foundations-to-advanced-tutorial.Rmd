@@ -1,0 +1,1079 @@
+---
+title: "agriFieldSpatial: From Field Layout and Experimental Design to Advanced Spatial Field-Trial Workflows"
+author: "agriFieldSpatial development team"
+output: rmarkdown::html_vignette
+bibliography: references.bib
+vignette: >
+  %\VignetteIndexEntry{agriFieldSpatial: From Field Layout and Experimental Design to Advanced Spatial Field-Trial Workflows}
+  %\VignetteEngine{knitr::rmarkdown}
+  %\VignetteEncoding{UTF-8}
+---
+
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(collapse = TRUE, comment = "#>")
+library(agriFieldSpatial)
+```
+
+# 1. Why this tutorial exists
+
+Spatial analysis of agricultural field trials becomes difficult when several legitimate scientific questions are introduced at the same time: what was randomized, which observation is the experimental unit, how plots are arranged in the field, whether field trend remains after the design-based mean structure is represented, what type of spatial dependence is plausible, whether that dependence changes treatment or genotype inference, and whether the apparent improvement is stable enough to influence a future experiment.
+
+`agriFieldSpatial` is organized so that these decisions can be introduced in a logical order. The package is not intended to treat spatial correction as a mandatory preprocessing step. It is intended to make the reasoning behind a spatial field-trial analysis explicit, reproducible, and auditable.
+
+The central rule is:
+
+**Start with the experimental unit and randomization. Represent field geometry without changing the observations. Fit or define the design-based baseline before interpreting residual spatial structure. Compare spatial and non-spatial analyses rather than assuming that spatial correction is automatically beneficial. Report estimates together with uncertainty and the evidence used to select, retain, or reject a spatial extension.**
+
+Version 1.0.0 is the Consolidated Scientific Release. It freezes the complete scientific grammar developed from 0.1.0 through 0.9.0: canonical field/design semantics, design-aware baselines, residual diagnostics, variography and kriging, joint spatial field-trial models, comparative precision, sensitivity/resampling, explicit-prior Bayesian analysis, and simulation-based future-design decision support. No new estimator was added merely to increase the function count. The major-version milestone instead freezes API signatures, reference metadata, teaching fixtures, numerical-validation evidence, and release provenance.
+
+This separation is intentional. A package can expose many spatial estimators and still produce weak analyses if it does not preserve the randomization. Conversely, a careful field-trial workflow may legitimately end with the original design-based model when residual spatial evidence is weak or when more complex models do not produce a meaningful improvement.
+
+# 2. Learning objectives
+
+After working through this tutorial, the reader should be able to:
+
+1. identify the persistent experimental unit before any spatial modeling;
+2. create a canonical trial object without altering observed values;
+3. distinguish physical field geometry from experimental-design semantics;
+4. preserve missing field cells and distinguish them from missing responses;
+5. declare treatment, genotype, check, block, replicate, row, column, and coordinate roles explicitly;
+6. understand why conservative design recognition is safer than guessing from variable names;
+7. run a non-destructive structural audit and interpret PASS, WARN, and FAIL states;
+8. recognize strong treatment-by-direction alignment as a potential confounding warning;
+9. produce descriptive field maps without confusing visualization with spatial inference;
+10. freeze a scientific analysis plan before expensive model fitting;
+11. inspect optional backend capabilities without installing software automatically;
+12. explain why later variograms should usually be based on an appropriate residual or latent spatial target rather than raw yield alone;
+13. distinguish lattice covariance, smooth spatial surfaces, and continuous-space geostatistical models;
+14. understand why variogram-family selection should not be based only on weighted SSE;
+15. understand when kriging is a prediction tool and when a joint field-trial model is preferable;
+16. fit and distinguish row/column, AR1, AR1 x AR1, SpATS, Matérn/SPDE, and spatial GLMM representations;
+17. interpret later BLUE, BLUP, PEV, SED, generalized heritability, and rank-stability outputs as different aspects of trial precision;
+18. understand why spatial bootstrap and Bayesian analysis must respect the experimental and spatial process;
+19. understand how simulation can translate an estimated field process into expected power and design performance;
+20. navigate the complete release roadmap without treating future functions as already implemented.
+
+# 3. The package in one map
+
+## 3.1 Release stages
+
+| Version | Instructional stage | Main scientific operations |
+|---|---|---|
+| **0.1.0** | Foundations before modeling | canonical data, field layout, design semantics, roles, validation, planning, capability registry, field maps |
+| **0.2.0** | **Design-aware baseline and residual diagnosis** | **classical/mixed baseline, trend, neighborhood, Moran-type and residual diagnostics** |
+| 0.3.0 | Variography | empirical and directional variograms, estimators, candidate families, anisotropy, nested structures, ranking |
+| 0.4.0 | Geostatistical prediction | ordinary/universal/block/regression kriging, cokriging, likelihood geostatistics, spatial CV |
+| 0.5.0 | Field-trial spatial models | row/column, AR1, AR1 x AR1, SpATS/P-splines, SPDE and spatial GLMMs |
+| 0.6.0 | Comparative inference and precision | model portfolio, precision gain, BLUE/BLUP, PEV/SED, heritability, rank stability |
+| 0.7.0 | Sensitivity and resampling | influence, local anomalies, resistant geostatistics, spatial/model bootstrap |
+| 0.8.0 | Bayesian layer | SPDE, Bayesian AR1 x AR1, MCMC/NNGP expert routes |
+| 0.9.0 | Decision support | simulation, operating characteristics, power, future-design evaluation and recommendation |
+| 1.0.0 | Consolidated scientific freeze | API/documentation freeze, cross-version quantitative validation, release evidence |
+| 1.0.0 | Consolidated scientific release | API freeze, quantitative validation, frozen documentation and release evidence |
+
+The progression is deliberate. A reader should not begin with a Matérn variogram merely because the package eventually supports one, and should not begin with SpATS merely because a smooth surface is visually attractive. Each extension should answer a design, inferential, predictive, or planning question that is actually present.
+
+## 3.2 Inspect current capabilities programmatically
+
+```{r}
+afs_capabilities(details = FALSE)
+```
+
+`afs_capabilities()` is a scientific/backend crosswalk, not an installation manager. It records what a backend can potentially do, whether that backend is locally available, whether the corresponding `agriFieldSpatial` feature is implemented in the current release, and which validation tier applies. `backend_available`, `feature_implemented`, and `ready` are deliberately separate fields. Installation does not imply adapter implementation, scientific validation, or approval for automatic model selection.
+
+# 4. Frozen teaching datasets
+
+```{r}
+data(afs_wheat_grid)
+data(afs_maize_rcbd)
+data(afs_soy_augmented)
+```
+
+The package ships deterministic simulated datasets so examples, tests, screenshots, and future numerical validation can refer to stable objects.
+
+| Dataset | Teaching problem | Foundation use | Later use |
+|---|---|---|---|
+| `afs_wheat_grid` | genotype trial on a 12 x 18 field | geometry, genotype roles, maps, selection plan | residual spatial diagnosis, variography, SpATS, BLUP precision |
+| `afs_maize_rcbd` | nitrogen RCBD | treatment/block semantics, validation, inference plan | baseline comparison, residual spatial screening |
+| `afs_soy_augmented` | augmented breeding trial with two missing responses | checks, missingness, genotype semantics | spatial adjustment, BLUPs, uncertainty, future design |
+
+The three datasets above are the compact tutorial set. The 1.0.0 validation layer also freezes seven specialized fixtures for known anisotropy, irregular geometry, absence of spatial signal, AR1 x AR1 truth, Matérn truth, influence, and previous-trial design uncertainty; their seeds and hashes are recorded in the teaching-data manifest. All are **teaching/simulation data, not field evidence**. Observed numerical summaries from them should not be presented as agronomic findings.
+
+# Part I. Foundations implemented in 0.1.0
+
+# 5. Start with the fieldbook, not the spatial model
+
+An agricultural fieldbook usually contains several kinds of information in one rectangular table. Some columns describe measured outcomes. Others identify the randomization. Others describe physical location. Others may identify checks or breeding material. The fact that these columns occupy the same table does not make their scientific roles interchangeable.
+
+A row number can be a physical coordinate without being a random block. A block number can represent a randomization stratum without being a physical coordinate. A genotype identifier can be the scientific target while a plot identifier remains the persistent experimental unit. `agriFieldSpatial` therefore begins by separating these semantics.
+
+# 6. Create canonical trial data with `afs_data()`
+
+```{r}
+wheat <- afs_data(
+  afs_wheat_grid,
+  response = "yield",
+  plot_id = "plot_id",
+  row = "row",
+  col = "col",
+  block = "block",
+  genotype = "genotype",
+  units = list(response = "teaching yield units")
+)
+wheat
+```
+
+The constructor performs structural checks but does not perform statistical correction. It preserves the response, preserves factor and numeric columns, records semantic roles, constructs a linked `AfsField`, and stores a SHA-256 hash of the canonical state.
+
+The hash is not a statistical result. It is provenance. A later `AfsDesign` is tied to the data state from which it was created. If roles or data change, an old design can no longer be assumed to describe the new state.
+
+## 6.1 What the constructor refuses to repair silently
+
+Duplicate experimental-unit IDs stop construction. Duplicate observed field cells stop construction. A response containing infinite values is rejected. An incomplete coordinate pair such as `row` without `col` is rejected. The same column cannot be declared simultaneously as treatment and genotype.
+
+```{r, eval=FALSE}
+bad <- afs_wheat_grid
+bad$plot_id[2] <- bad$plot_id[1]
+afs_data(
+  bad,
+  response = "yield",
+  plot_id = "plot_id",
+  row = "row",
+  col = "col"
+)
+```
+
+The purpose of stable `AFS_*` conditions is not cosmetic. They allow tests, teaching material, GUIs, and downstream wrappers to respond to a scientifically meaningful failure class rather than depending on backend-specific text that may change between package versions.
+
+## 6.2 Missing responses are not duplicated plots
+
+A plot can exist physically and have a missing response. That is different from a missing field cell. `afs_data()` permits `NA` responses but preserves the plot and its coordinates. This distinction becomes critical in augmented trials, storm damage, destructive sampling errors, and multi-stage phenotyping.
+
+# 7. Define physical geometry with `afs_layout()`
+
+The canonical data object already knows declared row/column or x/y columns. `afs_layout()` enriches those declarations with field geometry.
+
+```{r}
+wheat_field <- afs_layout(
+  wheat,
+  plot_width = 1.5,
+  plot_length = 5,
+  orientation = "north-south"
+)
+wheat_field
+```
+
+When row and column coordinates are available and physical plot dimensions are supplied, metric plot centers are derived deterministically. A sparse rook-neighbor adjacency is also stored for later neighborhood diagnostics. None of these operations modifies the response.
+
+## 7.1 Serpentine acquisition is not physical adjacency
+
+High-throughput phenotyping or manual data entry can proceed in a serpentine pattern. The first row may be read left-to-right and the second right-to-left. This acquisition order is useful metadata but it does not alter which plots are physically adjacent. `serpentine = TRUE` records acquisition order while leaving physical neighbor identity unchanged.
+
+## 7.2 Holes and drainage strips
+
+Non-planted cells, drainage strips, rocks, access alleys, or permanently unusable positions can be declared as holes. A hole is part of field geometry and cannot coincide with an observed plot. Later spatial models need to know the difference between a genuine geometric hole and a response that is missing from an existing experimental unit.
+
+# 8. Encode design semantics with `afs_design()`
+
+The design object answers a different question from the field object: how was the experiment randomized and which role does each factor play?
+
+```{r}
+maize <- afs_data(
+  afs_maize_rcbd,
+  response = "yield",
+  plot_id = "plot_id",
+  row = "row",
+  col = "col",
+  block = "block",
+  treatment = "nitrogen"
+)
+
+maize_design <- afs_design(
+  maize,
+  type = "rcbd",
+  block = "block",
+  treatment = "nitrogen",
+  fixed = "treatment"
+)
+maize_design
+```
+
+The design stores the experimental-unit identifier, block/treatment/genotype/check roles, fixed/random policy, incidence information, evidence used for design recognition, and a routing log. The routing log matters because later automatic decisions must be inspectable rather than disappearing into console output.
+
+## 8.1 Conservative automatic recognition
+
+```{r}
+auto_maize <- afs_design(
+  maize,
+  type = "auto",
+  block = "block",
+  treatment = "nitrogen"
+)
+auto_maize
+```
+
+Release 0.1.0 recognizes only simple patterns conservatively. If each target level occurs once in each declared block, an RCBD label is defensible. If a check role is explicitly declared, an augmented label can be supported. More complicated incidence patterns remain `custom` unless the analyst explicitly identifies the design.
+
+This refusal to guess is a feature. An alpha-lattice, p-rep, or row-column design cannot be reconstructed reliably from a suggestive column name alone.
+
+# 9. Inspect and update roles with `afs_roles()`
+
+```{r}
+afs_roles(maize)
+```
+
+Roles are scientific metadata. They should therefore be inspectable without fitting a model.
+
+```{r}
+maize_roles <- afs_roles(
+  maize,
+  treatment = "nitrogen",
+  fixed = "treatment"
+)
+maize_roles
+```
+
+An incompatible existing role is not overwritten silently. `overwrite = TRUE` is required when the user really intends to replace it.
+
+This matters when legacy fieldbooks contain generic names such as `TRT`, `REP`, `R`, or `C`. The package should not infer meaning from those labels without an explicit declaration.
+
+# 10. Validate before modeling with `afs_validate()`
+
+```{r}
+maize_validation <- afs_validate(maize, maize_design)
+maize_validation
+```
+
+The foundational validator uses PASS, WARN, and FAIL because field-trial auditing is rarely captured well by one logical value.
+
+## 10.1 Identity
+
+Plot IDs should identify one persistent experimental unit exactly once. Duplicate IDs are a structural failure, not a modeling inconvenience.
+
+## 10.2 Geometry
+
+At least one complete coordinate system must be available. Duplicated observed cells are a failure because no spatial model can resolve which physical location was intended.
+
+## 10.3 Design
+
+A design-aware analysis requires a design object. When no design is supplied, geometry can still be inspected, but inferential claims must remain limited.
+
+## 10.4 Support and missingness
+
+Treatment or genotype levels must have observations. Response missingness is reported quantitatively rather than automatically repaired.
+
+## 10.5 Spacing
+
+A row-column lattice can be screened for regularity in index space. Irregular spacing is not automatically wrong, but later lattice covariance models may require different handling from continuous-space geostatistical models.
+
+## 10.6 Foundational estimability
+
+Release 0.1.0 constructs a foundational block-plus-target design matrix and checks its column rank, reporting aliased columns when the declared structure is rank deficient. Model-specific estimability of later contrasts still belongs to the baseline-model release, so a foundational PASS is not proof that every future estimand is supported.
+
+# 11. Spatial confounding is a design warning, not a heatmap feature
+
+Suppose each field row contains only one treatment. A later smooth surface may have difficulty distinguishing a row-direction trend from a treatment difference. The foundational confounding screen therefore looks for complete alignment between the declared target and row/column directions.
+
+A warning such as `AFS_W_SPATIAL_CONFOUNDING` does not prove that a treatment effect is invalid. It says that spatial and treatment components may be difficult to separate, and the eventual model comparison must reflect that uncertainty.
+
+This design-aware caution is central to the package. A method that fits the smoothest map can still be scientifically inferior if that map absorbs treatment signal created by the randomization pattern.
+
+# 12. Field maps are descriptive reconnaissance
+
+```{r}
+afs_field_map(maize, value = "yield", label = "plot_id")
+```
+
+A treatment-allocation map is also useful:
+
+```{r}
+afs_field_map(maize, fill = "nitrogen", label = "plot_id")
+```
+
+`afs_field_map()` preserves physical row-column or metric geometry. Missing positions inside a rectangular grid can remain visible. The map does not reorder plots by factor level.
+
+The scientific interpretation is deliberately modest. A raw yield map can reveal broad patterns, isolated values, missing cells, or suspicious alignment. It cannot determine whether spatial correlation remains after block and treatment effects are represented. That question begins in 0.2.0.
+
+# 13. Freeze a scientific plan with `afs_plan()`
+
+```{r}
+maize_plan <- afs_plan(
+  maize,
+  maize_design,
+  goal = "inference",
+  spatial = "screen",
+  variogram = "auto",
+  uncertainty = "none",
+  seed = 260831
+)
+maize_plan
+```
+
+The plan is a recipe, not a fitted object. It records the scientific goal, genotype policy, spatial scope, variogram policy, uncertainty layer, candidate model families, seed, routing metadata, and a deterministic plan hash.
+
+Freezing the plan before model fitting has two advantages. First, it separates the scientific question from the software that happens to be installed. Second, it creates a record of the analyst's intended comparison before seeing which candidate produces the most attractive result.
+
+## 13.1 The non-spatial model remains eligible
+
+The comparison specification stored by the plan explicitly retains the possibility of a non-spatial baseline. Later automation must be able to conclude that spatial correction is not materially justified.
+
+# 14. Capability-aware rather than backend-driven workflows
+
+```{r}
+afs_capabilities(details = FALSE)
+```
+
+The capability registry includes current and planned backends such as `gstat`, `geoR`, `SpATS`, `sommer`, `INLA`, `glmmTMB`, `georob`, `FielDHub`, `FieldSimR`, `spBayes`, and `spNNGP`, plus optional Python cross-checks. These names are implementation engines, not the public scientific API.
+
+A mature backend should be reused when it implements the needed model well. `agriFieldSpatial` should not reimplement a complex covariance engine merely to place its own name on the estimator.
+
+```{r}
+afs_doctor(maize_plan, verbose = FALSE)
+```
+
+`afs_doctor()` never installs software. It distinguishes a feature that is executable now from a future feature whose backend happens to be installed. Its plan-level states include `READY`, `PLANNED_BACKEND_AVAILABLE`, `PLANNED_BACKEND_MISSING`, and `BACKEND_MISSING`. A missing optional future backend is not a false PASS, and it is not a failure of the 0.2.0 core installation.
+
+
+# 14A. Object architecture: why the package is hybrid S7 + S3
+
+The package uses formal S7 classes only where invalid internal state can invalidate the scientific analysis. `AfsField`, `AfsDesign`, and `AfsSpatialPlan` are examples. Their purpose is not merely to group values; their validators define scientific contracts.
+
+| Object | Object system | Why formal validation matters |
+|---|---|---|
+| `AfsField` | S7 | coordinates, dimensions, holes, and geometry must be internally coherent |
+| `AfsDesign` | S7 | plot identity, design type, role declarations, and randomization metadata must not contradict each other |
+| `AfsSpatialPlan` | S7 | goal, candidate families, seed, and linked data/design state define the planned analysis |
+| `AfsVariogramSpec` | S7 specification | future variogram family, estimator, anisotropy, and admissibility must be explicit |
+| `AfsModelSpec` | S7 specification | future fixed/random/spatial structures and backend parameterization need a stable contract |
+| `AfsBootstrapSpec` | S7 specification | future resampling unit, method, replication count, and failure policy must be declared |
+| `AfsBayesSpec` | S7 specification | future priors, backend, diagnostics, and control metadata must be explicit |
+| `AfsDesignTarget` | S7 specification | future power/design decisions require an estimand, target effect, and constraints |
+
+Large analysis results are intentionally planned as S3. A fitted model may contain upstream backend objects, tables, predictions, maps, bootstrap draws, or spatial surfaces. S3 makes it easier to interoperate with established R methods such as `print()`, `summary()`, `plot()`, `predict()`, `broom`-style workflows, `sf`, `terra`, and model-specific extractors.
+
+This mixed architecture also prevents an object-system choice from becoming the package's scientific identity. Formal specifications are strict where strictness adds value; analysis results remain flexible where interoperability matters more.
+
+# 14B. Stable condition taxonomy
+
+A multi-backend package needs error messages that are understandable to users and stable enough for automated testing. `agriFieldSpatial` therefore uses package-level condition codes before calling optional engines whenever a violation can already be diagnosed.
+
+Foundational examples include:
+
+| Code | Meaning |
+|---|---|
+| `AFS_E_DUPLICATE_PLOT_ID` | experimental-unit identity is not unique |
+| `AFS_E_DUPLICATE_CELL` | two observed plots occupy the same declared location |
+| `AFS_E_COORDINATE_INVALID` | geometry is incomplete or internally invalid |
+| `AFS_E_DESIGN_UNDEFINED` | design semantics are insufficient for a design-aware operation |
+| `AFS_E_DESIGN_INCONSISTENT` | declared roles or incidence structure contradict the design |
+| `AFS_E_BACKEND_CAPABILITY` | a requested scientific operation/candidate is not recognized or ready under the strict policy |
+| `AFS_W_SPATIAL_CONFOUNDING` | target allocation is strongly aligned with a field direction |
+| `AFS_W_EXPERT_TIER` | the requested method belongs to an advanced/expert validation tier |
+
+Later releases add stable conditions for variograms, kriging targets, AR1 grid requirements, model comparison, bootstrap failures, Bayes priors, replication, power targets, and design capacity.
+
+Backend-native diagnostics are not discarded. They are stored when a backend is actually called. The stable `AFS_*` condition answers the package-level scientific question; backend diagnostics answer the engine-specific computational question.
+
+
+# Part II. Three integrated foundation workflows
+
+# 15. Workflow A: wheat genotype field
+
+The wheat teaching data represent a breeding-style field grid. The current objective is not to estimate spatial BLUPs yet. The objective is to preserve the information needed for that analysis later.
+
+```{r}
+wheat <- afs_data(
+  afs_wheat_grid,
+  response="yield", plot_id="plot_id",
+  row="row", col="col", block="block", genotype="genotype"
+)
+
+wheat_design <- afs_design(
+  wheat,
+  type="custom",
+  block="block",
+  genotype="genotype",
+  random="genotype"
+)
+
+afs_validate(wheat, wheat_design)
+afs_field_map(wheat, fill="genotype")
+```
+
+A selection-oriented plan can then be frozen:
+
+```{r}
+wheat_plan <- afs_plan(
+  wheat, wheat_design,
+  goal="selection",
+  genotype="random",
+  spatial="full",
+  uncertainty="none",
+  seed=260831,
+  strict=FALSE
+)
+```
+
+`strict=FALSE` is useful during planning when optional future backends are not installed. It does not pretend those models can already be fitted.
+
+# 16. Workflow B: maize nitrogen RCBD
+
+This example emphasizes a fixed treatment and a known randomized block design.
+
+The correct future sequence is not raw-yield variogram first. It is:
+
+**RCBD semantics -> design-based baseline -> residual spatial diagnosis -> candidate spatial extensions if evidence remains -> treatment estimates and uncertainty -> precision comparison.**
+
+Release 0.2.0 now executes the design-aware baseline and residual diagnostic steps while preserving the later route for formal spatial-model releases.
+
+# 17. Workflow C: augmented soybean breeding trial
+
+```{r}
+soy <- afs_data(
+  afs_soy_augmented,
+  response="yield",
+  plot_id="plot_id",
+  row="row",
+  col="col",
+  block="block",
+  genotype="genotype",
+  check="check"
+)
+
+soy_design <- afs_design(
+  soy,
+  type="augmented",
+  block="block",
+  genotype="genotype",
+  check="check"
+)
+
+afs_validate(soy, soy_design)
+```
+
+Two teaching responses are intentionally missing. The plots remain part of the field geometry. Checks remain distinguishable from new lines. Later BLUP and spatial modules can therefore work from the original breeding semantics rather than from an imputed or flattened table.
+
+# Part III. Baselines and residual diagnosis implemented in 0.2.0
+
+Release 0.2.0 turns the foundational objects into the first executable inferential workflow. The package still does not fit a formal spatial covariance model. Instead, it establishes the design-aware non-spatial reference model and asks whether meaningful spatial structure remains in its residuals.
+
+# 18. Release 0.2.0: design-aware baseline before spatial diagnosis
+
+For an RCBD, the baseline can be represented classically with block and treatment terms or through a mixed model when random grouping effects are scientifically declared. For breeding trials, genotype can be fixed or random according to the inferential goal. The automatic router stores the generated formula and the engine decision rather than hiding them.
+
+```{r baseline-020, eval=FALSE}
+maize <- read.csv(system.file("extdata", "afs_maize_rcbd.csv", package="agriFieldSpatial"))
+x <- afs_data(maize, "yield", "plot_id", row="row", col="col",
+              block="block", treatment="nitrogen")
+d <- afs_design(x, "rcbd", block="block", treatment="nitrogen", fixed="treatment")
+m0 <- afs_fit_baseline(x, d)
+m0
+```
+
+Only after this mean/randomization structure is represented should residual spatial diagnostics become the default inferential target. This avoids treating treatment or genotype differences as though they were unexplained spatial trend.
+
+```{r diagnostics-020, eval=FALSE}
+afs_residual_map(m0)
+afs_moran(m0, permutations=999, seed=260831)
+afs_trend(m0)
+afs_spatial_signal(m0, permutations=999, seed=260831)
+```
+
+`afs_spatial_signal()` is deliberately descriptive. It does not manufacture an omnibus p-value and does not force a spatial model. In release 0.2.0, the `variogram` component is a nearest-neighbor semivariance reconnaissance measure only. Formal empirical variograms, covariance-family fitting, anisotropy, and model ranking begin in release 0.3.0.
+
+The package can therefore reach a scientifically legitimate conclusion at this stage: **the non-spatial design-aware baseline remains adequate and no spatial escalation is currently justified.**
+
+# 19. Release 0.3.0: formal variography after the baseline
+
+Release 0.3.0 implements the formal variography layer. A variogram is not treated as one decorative curve with one automatic fit. The package separates the **target**, empirical estimator, lag definition, pair support, directional structure, covariance-family admissibility, parameterization, fitting criterion, anisotropy and ranking rule.
+
+The default scientific target is a design-aware baseline residual. Raw-response variography remains available for reconnaissance, but it is explicitly labelled because treatment, genotype, block or management structure can otherwise be mistaken for spatial dependence.
+
+```{r variogram-030, eval=FALSE}
+data(afs_wheat_grid)
+
+wheat <- afs_data(
+  afs_wheat_grid, "yield", "plot_id",
+  row="row", col="col", block="block", genotype="genotype"
+)
+wd <- afs_design(
+  wheat, "rcbd", block="block", genotype="genotype", fixed="genotype"
+)
+m0 <- afs_fit_classical(yield ~ block + genotype, wheat, wd)
+
+vg <- afs_variogram(
+  m0,
+  estimator="matheron",
+  n_lags=8,
+  backend="native"
+)
+vg
+```
+
+The returned `afs_variogram` keeps the plot pairs, distance and direction information, semivariance, lag support, target identity, coordinate system, selected estimator and routing metadata. That provenance is important because two visually similar empirical variograms can represent different targets or lag definitions.
+
+## 19.1 Empirical estimators and the variogram cloud
+
+Matheron's estimator is the default reference estimator. Cressie-Hawkins is available when a more resistant empirical estimator is useful, and the modulus estimator is provided as an explicitly named alternative. The pairwise cloud can be inspected before binning.
+
+```{r cloud-030, eval=FALSE}
+cloud <- afs_variogram_cloud(m0, cutoff=8)
+head(cloud$empirical)
+
+vg_cressie <- afs_variogram(
+  m0,
+  estimator="cressie",
+  cutoff=8,
+  n_lags=10
+)
+```
+
+When a very large cloud is subsampled for visualization, the object is marked `formal_fit_allowed = FALSE`. A plotting shortcut therefore cannot silently become fitting data.
+
+## 19.2 Candidate families are target-aware
+
+The 0.3.0 registry distinguishes availability for empirical fitting from admissibility as a covariance model. The conservative automatic set contains exponential, spherical, Gaussian, Matérn and stable families. Broader Tier 2 and Tier 3 catalogues are available only when requested.
+
+```{r candidates-030, eval=FALSE}
+recommended <- afs_variogram_candidates(vg)
+
+expert_fit <- afs_variogram_candidates(
+  vg,
+  target="fit",
+  families="all",
+  tier_max=3,
+  include_expert=TRUE
+)
+
+prediction_candidates <- afs_variogram_candidates(
+  vg,
+  target="kriging",
+  families=c("exponential", "matern", "power"),
+  tier_max=3,
+  include_expert=TRUE
+)
+```
+
+The last call is an **admissibility query**, not public kriging. For example, an intrinsic/unbounded family can be retained for expert variogram work while being excluded from covariance-based prediction.
+
+## 19.3 Fit criteria are not interchangeable
+
+`afs_variogram_fit()` supports native WLS/OLS and Gaussian ML/REML for conservative families. Optional `gstat` WLS/OLS and `geoR` ML/REML routes are exposed through adapters. Failed candidates remain in the result with explicit status rather than disappearing from the comparison.
+
+```{r fit-030, eval=FALSE}
+fits_wls <- afs_variogram_fit(
+  vg,
+  candidates=afs_variogram_candidates(
+    vg,
+    families=c("exponential", "spherical", "gaussian", "matern")
+  ),
+  method="wls",
+  backend="native"
+)
+
+fit_reml <- afs_variogram_fit(
+  vg,
+  family="matern",
+  method="reml",
+  backend="native"
+)
+```
+
+A weighted SSE is not a likelihood. Conversely, an AICc from one likelihood parameterization cannot automatically be combined with a WLS objective. This separation is retained in every `afs_vgm_fit` object.
+
+Explicit natural-scale parameter bounds can also be supplied to the native optimizer. If a fitted parameter reaches a declared boundary, the condition is retained as an instability/sensitivity signal rather than hidden.
+
+## 19.4 Why weighted SSE is not enough
+
+A candidate can track empirical bins closely and still have weakly identified range, poor leave-one-out behavior or implausible uncertainty. `afs_variogram_rank()` therefore operates on the criteria that are actually available and comparable. The default uses a Pareto set, followed by transparent CV and parsimony tie-breaks.
+
+```{r rank-030, eval=FALSE}
+ranked <- afs_variogram_rank(fits_wls)
+ranked$table
+ranked$selected
+
+rank_cv <- afs_variogram_rank(
+  fits_wls,
+  selection="cv_first"
+)
+```
+
+AICc/BIC are admitted to ranking only when the candidates share the same target/data and a common ML or REML method. Bootstrap stability remains `NA` in 0.3.0 because the formal spatial bootstrap is introduced later. Missing evidence is never converted silently into the worst rank.
+
+If Matérn and exponential candidates are practically indistinguishable, more than one selected model is a legitimate result.
+
+# 20. Directional structure, nested models and anisotropy in 0.3.0
+
+Field operations often have direction through cultivation rows, irrigation, slope, machinery traffic, drainage or fertility gradients. Directional variograms therefore retain pair support by azimuth instead of pooling poorly supported directions into better-looking curves.
+
+```{r directional-030, eval=FALSE}
+dv <- afs_variogram_directional(
+  m0,
+  alpha=c(0,45,90,135),
+  tol.hor=22.5,
+  cutoff=8,
+  width=1
+)
+dv$direction_support
+
+a_dir <- afs_anisotropy(
+  dv,
+  method="directional"
+)
+a_dir$selected
+```
+
+`afs_anisotropy()` can also compare a declared covariance family on a rotated/scaled likelihood or residual-GP CV grid. **Isotropy is always retained as a candidate.** In likelihood mode, isotropy is retained when it is within two AICc units of the best candidate; in CV mode, it is retained when its RMSE is within 2% of the best candidate.
+
+```{r anisotropy-030, eval=FALSE}
+a_lik <- afs_anisotropy(
+  vg,
+  method="likelihood",
+  angles=seq(0,150,30),
+  ratios=c(1,1.5,2,3),
+  model="exponential"
+)
+```
+
+Nested structures are also explicit specifications rather than strings embedded in backend calls.
+
+```{r nested-030, eval=FALSE}
+nested <- afs_variogram_nested(
+  components=c("exponential", "spherical"),
+  nugget=TRUE,
+  backend="gstat"
+)
+```
+
+The native 0.3.0 fitter estimates one structured component at a time. Multi-component nested fitting is routed to optional `gstat`, and its backend diagnostics remain attached. This is a deliberate capability boundary, not an automatic approximation.
+
+At the end of release 0.3.0 the analyst has an empirical spatial description, directional evidence, an admissible candidate set, fitted models, explicit anisotropy information and an auditable ranking. **No spatial surface has yet been subtracted from the observed treatment or genotype response.** Public prediction begins in 0.4.0.
+
+# 21. Release 0.4.0: kriging as prediction, not automatic correction
+
+Kriging is valuable for predicting a latent spatial process, mapping uncertainty, predicting unsampled field locations, and supporting continuous-space field models. It should not automatically be used as `raw yield -> krige -> subtract surface -> ANOVA`, because that sequence can remove treatment or genotype signal when allocation and position are confounded. Version 0.4.0 therefore exposes prediction only after the target and covariance model are explicit.
+
+```r
+kp <- afs_krige(
+  m0, vf,
+  newdata = data.frame(row=c(4.5, 8.5), col=c(5.5, 12.5)),
+  type = "ordinary",
+  target = "spatial_process",
+  backend = "native"
+)
+
+kp
+```
+
+`target="spatial_process"` predicts the latent correlated component. `target="residual"` includes observation-level nugget uncertainty. Raw `response` prediction is guarded when the canonical data declare experimental structure. The override exists for expert applications, but it emits a stable warning and is not the recommended field-trial correction route.
+
+Simple kriging requires an explicit known `beta`; universal kriging requires an explicit trend. Local neighborhoods are controlled by `nmax` and `maxdist`, and every prediction retains a variance/standard error. Prediction beyond the observed convex support is flagged rather than hidden.
+
+Spatial predictive behavior can be evaluated without turning CV into a covariance-selection oracle:
+
+```r
+cv <- afs_krige_cv(
+  m0, vf,
+  folds = "spatial_block",
+  k = 5,
+  seed = 260831,
+  backend = "native"
+)
+cv$metrics
+```
+
+The 0.4.0 CV route deliberately records `model_refit = FALSE`: covariance parameters are held fixed while locations are withheld. This makes the calculation reproducible and useful for checking predictive behavior, but it is not equivalent to a fully nested model-selection CV in which every training fold re-estimates the variogram.
+
+For a continuous field surface, `afs_krige_surface()` generates or accepts a prediction grid and masks to observed convex support by default. `afs_krige_block()` changes the support of the estimand and integrates covariance over a block through discretization rather than pretending a block mean is a point prediction.
+
+When a response-scale prediction is needed, `afs_regression_krige()` first fits an explicit mean model and then kriges its residual spatial component. The final prediction is retained as `mean_prediction + spatial_prediction`, so the analyst can inspect both pieces. For multivariable spatial information, `afs_cokrige()` delegates the linear model of coregionalization to optional `gstat` and retains the fitted LMC diagnostics.
+
+Finally, `afs_fit_geostat()` provides a different scientific route: the mean structure and continuous-space residual covariance are estimated jointly by Gaussian ML/REML. The native engine is a transparent reference implementation; optional `nlme`, `geoR`, and bounded `georob` adapters provide cross-engine routes. In 0.4.0 this is a fixed-mean correlated-residual model. Random genotype/treatment effects remain the responsibility of the mixed spatial layer introduced in 0.5.0.
+
+# 22. Release 0.5.0: lattice and smooth field-trial models
+
+Several scientifically distinct spatial representations can be plausible in a field trial. Version 0.5.0 makes those representations explicit without yet declaring an automatic winner. `afs_fit_rowcol()` adds discrete row/column effects while retaining the declared design; `afs_fit_ar1()` fits one ordered residual direction; `afs_fit_ar1xar1()` fits a separable lattice covariance; `afs_fit_spats()` delegates SAP or PSANOVA P-splines to SpATS; `afs_fit_spde()` exposes an expert Matérn-SPDE route; and `afs_fit_spatial_glmm()` extends spatial covariance to non-Gaussian responses.
+
+```r
+# Example field-trial progression
+rc <- afs_fit_rowcol(yield ~ genotype, wheat, design)
+a11 <- afs_fit_ar1xar1(yield ~ genotype, wheat, design)
+
+# Optional specialized engines
+if (requireNamespace("SpATS", quietly = TRUE)) {
+  ps <- afs_fit_spats("yield", "genotype", wheat, design, spatial = "PSANOVA")
+}
+```
+
+These are not interchangeable labels. Row/column effects describe discrete directional strata; AR1 x AR1 imposes separable correlation across an ordered lattice; P-splines estimate a smooth surface; and SPDE represents a continuous-space Matérn field. SpATS remains an important reference for two-dimensional P-spline correction in plant breeding experiments [@RodriguezAlvarez2018].
+
+# 23. AR1 x AR1 deserves explicit validation
+
+AR1 x AR1 is implemented as a dedicated scientific object rather than a hidden formula option. `afs_ar1xar1()` freezes the coordinate roles, starting/fixed correlations, nugget policy and estimation target. The native reference solver estimates the spatial covariance jointly with variance components for random roles declared in `AfsDesign`; a role cannot silently be random in the design and fixed in the formula. `afs_ar1xar1_profile()` exposes the objective surface, and `afs_ar1xar1_diagnose()` checks boundary behavior, conditioning and profile flatness. Missing lattice cells must already be explicit in the field contract.
+
+# 24. Spatial P-splines, SPDE, and the design signal
+
+P-splines can represent broad smooth field variation without forcing one stationary covariance family. `afs_spatial_trend()` extracts a fitted spatial component rather than smoothing the raw response again, and `afs_effective_dimension()` reports SpATS effective dimensions directly rather than manufacturing a cross-engine surrogate. The INLA-SPDE route retains mesh and PC-prior settings because they are part of the scientific model [@Selle2019].
+
+The same safeguard applies to spatial GLMMs: experimental random effects are retained, and advanced covariance structures are labelled Tier 2. Release 0.6.0 can compare fitted candidates, but Tier-2 status remains visible and never becomes an automatic bonus.
+
+# 25. Release 0.6.0: compare paradigms, not only parameterizations
+
+The core comparison is broader than spherical versus exponential. A field trial may reasonably compare:
+
+**design-based classical -> design-aware mixed -> row/column -> AR1 x AR1 -> P-spline -> continuous-space geostatistical -> Bayesian/SPDE**, depending on the data and goal.
+
+`afs_compare()` uses only criteria that are statistically comparable for the candidate set. REML likelihoods are not compared across differing fixed-effect structures, unavailable metrics remain `NA`, and the default returns a Pareto/equivalence set rather than forcing one winner. Prediction metrics do not replace inferential criteria when the scientific goal is treatment estimation.
+
+# 26. Quantifying precision gain
+
+A major 0.6.0 output is not simply "the spatial model had smaller AIC". `afs_precision_gain()` quantifies what changed for the scientific target.
+
+Possible metrics include residual variance reduction, prediction-error variance, average standard error of difference, interval width, generalized heritability, spatial cross-validation error, genotype rank stability, and an equivalent-replication interpretation when simulation supports it.
+
+A gain must be reported together with its definition. Two percentages called "precision gain" can represent very different quantities.
+
+# 27. BLUE, BLUP, PEV, SED, and heritability
+
+Release 0.6.0 distinguishes fixed-genotype BLUEs from random-genotype BLUPs. `afs_pev()` describes supported prediction uncertainty, `afs_sed()` uses full prediction covariance for differences, and `afs_heritability()` always records the named definition rather than printing an unlabeled H2.
+
+The `sommer` ecosystem provides an important mixed/genetic backend, with its methodological software reference verified independently [@CovarrubiasPazaran2016]. `agriFieldSpatial` keeps the public API focused on agronomic estimands while storing backend-specific details needed for reproducibility. Rank stability is separated into global concordance, top-k overlap, and mean rank displacement.
+
+# 28. Release 0.7.0: influence and resistant spatial sensitivity
+
+A plot can be influential because of measurement error, local biological damage, leverage in the design, or legitimate spatial structure. Influence therefore should not be treated as a synonym for "bad data".
+
+The implemented workflow identifies influential plots or clusters, checks local spatial context, compares primary and resistant/refit sensitivity analyses, and reports failed refits rather than deleting them. `afs_influence()` can operate at plot, block, or genotype level; `afs_outlier()` flags residuals for review; `afs_local_anomaly()` evaluates neighbor-z or local Moran evidence; and `afs_spatial_residuals()` keeps map, Moran, variogram, and row/column diagnostics under one residual definition. Automatic deletion remains outside the package philosophy.
+
+# 29. Spatial bootstrap and model-selection uncertainty
+
+An iid bootstrap of individual plots can destroy both randomization and spatial dependence. The implemented 0.7.0 layer therefore offers parametric simulation, conditional-spatial simulation for validated covariance objects, spatial-block/toroidal residual pattern resampling, and design-cluster resampling. `AfsBootstrapSpec` now validates the method, replication count, and seed before execution.
+
+`afs_variogram_boot()` separates attempted and successful denominators for family-selection stability. `afs_model_boot()` refits a frozen candidate portfolio to the same generated response in each replicate. `afs_precision_boot()` preserves candidate/reference pairing, and `afs_rank_boot()` reports rank intervals and top-k probabilities. Failed simulations or refits remain explicit. If a Matérn model is selected in 55% of replicates and an exponential model in 42%, that uncertainty is more informative than reporting the observed-data winner as certain.
+
+# 30. Release 0.8.0: Bayesian spatial field trials
+
+Release 0.8.0 adds explicit-prior Bayesian spatial inference. `afs_bayes_spde()` retains Matérn/SPDE PC priors, mesh and posterior diagnostics [@Selle2019]. `afs_bayes_ar1xar1()` uses separable row-column correlation with finite-grid posterior integration rather than an additive surrogate. `afs_bayes_mcmc()` provides expert `spBayes` [@spBayes2026; @FinleyBanerjeeGelfand2015] and `spNNGP` [@spNNGP2026; @FinleyDattaBanerjee2022] routes. PyMC remains optional Tier 3. Bootstrap frequencies and posterior probabilities remain distinct.
+
+# 31. Release 0.9.0: simulation, power, and future design
+
+Release 0.9.0 activates the package's decision-support layer. `afs_simulate()`, `afs_simulate_field()`, and `afs_simulate_spatial()` generate experiments with retained truth components and reproducible seed streams. `afs_power()` evaluates operating characteristics by repeatedly fitting the declared analysis rule rather than using a generic power shortcut.
+
+`afs_simulate_design()` and `afs_design_candidates()` create reproducible layouts, using native generators for simple cases and optional `FielDHub` infrastructure for specialized designs [@Murillo2021]. `afs_design_evaluate()` uses paired truth draws across candidate designs whenever possible, so a favorable simulated field cannot be assigned selectively to one design. `FieldSimR` remains an important optional reference for realistic global, local, noise, and extraneous field-error components [@Werner2024].
+
+`afs_design_recommend()` applies feasibility constraints before decision rules. Pareto is the default; minimax and weighted utility require declared metric directions, and weighted utility requires researcher-supplied weights. Near-equivalent designs remain visible. `afs_workflow()` orchestrates existing estimators and may retain the non-spatial baseline. `afs_report()` extracts stored results without rerunning heavy analyses.
+
+
+# 31A. Backend crosswalk and scientific responsibility
+
+The package deliberately reuses mature software instead of implementing every estimator internally. Release 0.4.0 retains the native reference variography layer and extends it to point/surface/block kriging, spatial CV, regression kriging components, and fixed-mean Gaussian geostatistical likelihood; mature specialized engines remain optional backends. The scientific responsibility of `agriFieldSpatial` is to define when a backend is admissible, translate package-level specifications into backend calls, preserve parameterization metadata, standardize the returned estimands where possible, and validate equivalent models numerically.
+
+| Scientific operation | Primary planned R engines | Package responsibility |
+|---|---|---|
+| empirical variography and kriging | native reference, `gstat`, `geoR` | target selection, family registry, admissibility, point/surface/block prediction, CV and uncertainty in 0.4.0 |
+| P-spline field trend | `SpATS` | design-aware specification, extraction, diagnostics, precision comparison |
+| mixed/genetic field models | `sommer` and other validated mixed engines | genotype role, covariance construction, BLUP/PEV/SED crosswalk |
+| Bayesian Matérn/SPDE | INLA | prior metadata, mesh/model specification, posterior diagnostics, comparison rules |
+| spatial GLMM | `glmmTMB`/validated alternatives | response family, covariance capability, residual diagnostics |
+| resistant geostatistics | `georob` | sensitivity analysis rather than automatic outlier removal |
+| field simulation | `FieldSimR`, `gstat`, native generators | frozen truth, design-aware simulation, Monte Carlo diagnostics |
+| candidate design generation | `FielDHub` | constraints, spatial-uncertainty evaluation, recommendation logic |
+| expert Bayes | `spBayes`, `spNNGP` | capability-tier gating and reproducible posterior summaries |
+
+The classic `gstat` software article establishes a mature multivariable geostatistical foundation [@Pebesma2004]. `geoR` provides a complementary geostatistical environment [@RibeiroDiggle2001]. The P-spline strategy underlying SpATS is directly oriented toward spatial heterogeneity in breeding experiments [@RodriguezAlvarez2018]. `sommer` provides a mixed-model/genetic platform [@CovarrubiasPazaran2016]. The design-generation and simulation sides are represented by FielDHub [@Murillo2021] and FieldSimR [@Werner2024]. Bayesian/SPDE field-trial work provides an additional model family rather than a universal replacement [@Selle2019].
+
+No single engine therefore defines the package. The capability registry treats backends as interchangeable only when they implement genuinely comparable scientific models and their parameterizations have been validated.
+
+# 31B. Release 1.0.0: consolidated scientific validation and API freeze
+
+The 1.0.0 milestone introduces no new public estimator. It freezes all 75 function signatures from 0.9.0, reruns the independent numerical fixtures accumulated from variography through future-design decision support, and adds cross-layer checks for covariance, GLS precision, conditional prediction, failure accounting, and paired decision logic. Source/static validation also checks every public `Rd` usage signature against the implementation and records test/documentation coverage.
+
+Cross-engine execution remains a separate runtime gate because optional engines such as `SpATS`, `gstat`, `geoR`, `sommer`, INLA, `spBayes`, and `spNNGP` are not installed merely to build documentation. The release evidence therefore distinguishes **mathematical/source validation** from **runtime backend validation**. A locally built tarball becomes runtime-validated only after the exact frozen source passes the Windows protocol, including `testthat`, optional adapter checks, vignette rendering, clean installation, and `R CMD check --as-cran`.
+
+# Part IV. Auditability and scientific safeguards
+
+# 32. Automatic decisions must leave a routing log
+
+Every later automatic route is required to record the scientific question, candidate set, exclusions, exclusion reasons, criterion, practical tolerance, selected or equivalent set, user override, backend, version, warnings, and timestamp.
+
+This makes automation reviewable. A manuscript reviewer or future analyst should be able to determine why a model was retained without reconstructing the decision from scattered console output.
+
+# 33. Common mistakes and the corresponding safeguards
+
+## 33.1 Kriging raw yield and subtracting the surface
+
+Default safeguard: raw-response kriging is not treated as the inferential correction path. The design-based mean structure comes first.
+
+## 33.2 Treating row and column as automatic blocks
+
+Safeguard: `AfsField` and `AfsDesign` store geometry and randomization separately.
+
+## 33.3 Letting column names define the design
+
+Safeguard: design auto-detection is conservative and stores evidence.
+
+## 33.4 Choosing the variogram with minimum weighted SSE
+
+Safeguard: the planned ranking combines fit, prediction, uncertainty, stability, and admissibility criteria.
+
+## 33.5 Treating every mathematical variogram as kriging-admissible
+
+Safeguard: the future variogram registry stores covariance/kriging admissibility explicitly.
+
+## 33.6 Comparing incompatible REML criteria
+
+Safeguard: comparison rules depend on model structure and scientific question.
+
+## 33.7 Deleting influential plots automatically
+
+Safeguard: influence triggers provenance and sensitivity analysis, not deletion.
+
+## 33.8 Resampling plots iid
+
+Safeguard: bootstrap methods declare the resampling unit and spatial/design process.
+
+## 33.9 Calling a model Bayesian without priors
+
+Safeguard: the Bayesian specification requires prior metadata.
+
+## 33.10 Optimizing the next design against one estimated surface
+
+Safeguard: future-design evaluation propagates spatial uncertainty.
+
+# 34. Compact function-selection guide through 0.4.0
+
+| Scientific question | Function |
+|---|---|
+| How do I create the canonical trial state? | `afs_data()` |
+| How do I define field geometry and plot dimensions? | `afs_layout()` |
+| How do I encode randomization and experimental-unit roles? | `afs_design()` |
+| How do I inspect or update semantic roles? | `afs_roles()` |
+| How do I audit structure without changing data? | `afs_validate()` |
+| How do I map raw values or allocation? | `afs_field_map()` |
+| How do I freeze the intended analysis route? | `afs_plan()` |
+| Which scientific backends are recognized? | `afs_capabilities()` |
+| Can this computer execute my frozen plan? | `afs_doctor()` |
+| How do I compute an empirical variogram? | `afs_variogram()` |
+| Which covariance families are admissible for kriging? | `afs_variogram_candidates(target="kriging")` |
+| How do I predict the residual/latent spatial field? | `afs_krige()` |
+| How do I assess spatial predictive behavior? | `afs_krige_cv()` |
+| How do I map a continuous prediction surface? | `afs_krige_surface()` |
+| How do I predict block support? | `afs_krige_block()` |
+| How do I combine a mean model and residual kriging? | `afs_regression_krige()` |
+| How do I use a secondary spatial variable? | `afs_cokrige()` |
+| How do I fit mean and covariance jointly? | `afs_fit_geostat()` |
+
+# 35. Minimum reporting checklist
+
+Before an analysis leaves the notebook, report at least:
+
+- unique plot identifier and persistent experimental unit;
+- response variable and unit;
+- row/column and/or metric coordinates;
+- plot dimensions and physical orientation when relevant;
+- blocking and replication structure;
+- treatment, genotype, and check roles;
+- fixed/random policy for the scientific target;
+- missing field cells separately from missing responses;
+- major structural validation warnings;
+- evidence of strong row/column confounding when present;
+- analysis goal and spatial scope frozen in the plan;
+- candidate model families intended for later fitting;
+- optional backend versions and availability;
+- canonical data hash, design linkage, plan hash, and seed;
+- whether reported data are simulated teaching data or real field evidence.
+
+Later releases extend this checklist to model formula, covariance parameterization, variogram estimator, cross-validation design, bootstrap scheme, priors, convergence, uncertainty intervals, precision-gain definition, and simulation Monte Carlo error.
+
+# 36. Teaching progression
+
+A ten-session course can use the package in the following sequence even before all releases are complete.
+
+**Session 1:** fieldbook, experimental unit, randomization, and geometry.  
+**Session 2:** canonical objects and role semantics.  
+**Session 3:** design audit and confounding.  
+**Session 4:** design-based baseline and residual diagnosis.  
+**Session 5:** empirical variography and anisotropy.  
+**Session 6:** kriging versus joint field-trial models.  
+**Session 7:** AR1 x AR1 and P-spline surfaces.  
+**Session 8:** model comparison, BLUP precision, and heritability.  
+**Session 9:** bootstrap and Bayesian uncertainty.  
+**Session 10:** simulation, power, and future-design recommendation.
+
+During the 0.2.0 release, sessions 1 to 4 are executable; later sessions use the conceptual roadmap until their release gates are implemented.
+
+# 37. Reproducibility and release validation
+
+A source snapshot is not considered validated merely because files exist and code can be inspected. The release workflow requires developer-side tests, `R CMD build`, and `R CMD check --as-cran` on the exact built tarball.
+
+The current package contains local Windows validation instructions. A missing optional backend must be reported as a skip or unavailable capability, not counted as a false PASS. Heavy future examples should use developer-side precomputation with seed, backend versions, input hashes, and metadata stored next to the frozen result.
+
+
+# 37A. What counts as a validated release
+
+A package can pass static inspection and still fail at runtime because of R syntax, namespace registration, S7 behavior, optional dependency changes, numerical convergence, vignette execution, or platform-specific compiled libraries. `agriFieldSpatial` therefore distinguishes several validation states.
+
+**Static source validation** checks file presence, export definitions, documentation presence, manifest integrity, release-boundary claims, and simple source invariants. It does not prove that R can parse or execute the package.
+
+**Core runtime validation** installs the exact source, runs unit tests, exercises the three frozen teaching datasets, verifies stable conditions, renders current vignettes, and runs smoke analyses for every exported 0.2.0 function.
+
+**Backend validation** is introduced only in releases that use optional engines. Missing optional packages produce explicit skips. A skip is never counted as evidence that an adapter passed.
+
+**Numerical validation** compares frozen estimates, predictions, covariance calculations, or operating characteristics against independent calculations or equivalent engines.
+
+**Release validation** uses `R CMD build` and then `R CMD check --as-cran` on the exact built tarball. The hash of that tarball becomes the immutable release identifier used in validation reports.
+
+This hierarchy matters for the current source snapshot because the construction environment may not contain R. A static PASS can justify continuing engineering work, but it must not be described as a successful `R CMD check`.
+
+# 37B. Metadata and reference audit
+
+Software papers and methodological references enter the package only after bibliographic identity is checked against two authoritative or independent sources when possible. DOI values are not inferred from titles, and a CRAN package DOI is not substituted for the DOI of a methodological article.
+
+The historical `geoR` article is a useful example: its verified bibliographic record is retained without an asserted DOI because the audited sources did not establish one. Leaving a DOI blank is preferable to adding an unverified identifier.
+
+The package ships the dated reference audit together with BibTeX and RIS records. Package-version metadata are explicitly dated snapshots because software versions change more rapidly than methodological publications.
+
+
+# Part V. Starter analyses
+
+# 38. Starter script: fixed treatment inference plan
+
+```{r}
+library(agriFieldSpatial)
+data(afs_maize_rcbd)
+
+x <- afs_data(
+  afs_maize_rcbd,
+  response = "yield",
+  plot_id = "plot_id",
+  row = "row",
+  col = "col",
+  block = "block",
+  treatment = "nitrogen"
+)
+
+design <- afs_design(
+  x,
+  type = "rcbd",
+  block = "block",
+  treatment = "nitrogen",
+  fixed = "treatment"
+)
+
+validation <- afs_validate(x, design)
+print(validation)
+
+afs_field_map(x, value = "yield", label = "plot_id")
+
+plan <- afs_plan(
+  x,
+  design,
+  goal = "inference",
+  spatial = "screen",
+  seed = 260831
+)
+
+afs_doctor(plan, verbose = FALSE)
+```
+
+# 39. Starter script: breeding selection plan
+
+```{r}
+data(afs_wheat_grid)
+
+xg <- afs_data(
+  afs_wheat_grid,
+  response="yield",
+  plot_id="plot_id",
+  row="row",
+  col="col",
+  block="block",
+  genotype="genotype"
+)
+
+dg <- afs_design(
+  xg,
+  type="custom",
+  block="block",
+  genotype="genotype",
+  random="genotype"
+)
+
+pg <- afs_plan(
+  xg,
+  dg,
+  goal="selection",
+  genotype="random",
+  spatial="full",
+  seed=260831,
+  strict=FALSE
+)
+
+afs_doctor(pg, verbose=FALSE)
+```
+
+The second script can be frozen today even if later model backends are not installed. That is useful for teaching, methods planning, and preregistered simulation work.
+
+# Appendix A. Current 1.0.0 frozen public registry
+
+| Block | Function | Implemented | Main output |
+|---:|---|---|---|
+| 1 | `afs_data()` | yes | S3 `afs_data` + linked `AfsField` |
+| 2 | `afs_layout()` | yes | S7 `AfsField` |
+| 3 | `afs_design()` | yes | S7 `AfsDesign` |
+| 4 | `afs_roles()` | yes | S3 role-update bundle |
+| 5 | `afs_validate()` | yes | S3 `afs_validation` |
+| 6 | `afs_plan()` | yes | S7 `AfsSpatialPlan` |
+| 7 | `afs_capabilities()` | yes | S3 capability registry |
+| 8 | `afs_doctor()` | yes | S3 readiness report |
+| 9 | `afs_field_map()` | yes | `ggplot` or S3 `afs_map` bundle |
+| 10 | `afs_heatmap()` | yes | diagnostic `ggplot` |
+| 11 | `afs_neighbor_map()` | yes | S3 graph/map bundle |
+| 12 | `afs_spatial_signal()` | yes | S3 diagnostic bundle |
+| 13 | `afs_trend()` | yes | S3 trend diagnostic |
+| 14 | `afs_moran()` | yes | S3 Moran diagnostic table |
+| 15 | `afs_residual_map()` | yes | residual `ggplot` |
+| 16 | `afs_fit_classical()` | yes | S3 `afs_model` |
+| 17 | `afs_fit_mixed()` | yes, optional engine | S3 `afs_model` |
+| 18 | `afs_fit_baseline()` | yes | canonical S3 `afs_model` |
+| 19 | `afs_variogram()` | yes | S3 `afs_variogram` |
+| 20 | `afs_variogram_directional()` | yes | directional `afs_variogram` |
+| 21 | `afs_variogram_cloud()` | yes | pairwise `afs_variogram` cloud |
+| 22 | `afs_variogram_candidates()` | yes | list of S7 `AfsVariogramSpec` |
+| 23 | `afs_variogram_fit()` | yes | S3 `afs_vgm_fit` / candidate list |
+| 24 | `afs_variogram_nested()` | yes | S7 nested `AfsVariogramSpec` |
+| 25 | `afs_anisotropy()` | yes | S3 anisotropy result + updated spec |
+| 26 | `afs_variogram_rank()` | yes | S3 multi-criterion ranking |
+| 27 | `afs_krige()` | yes | S3 `afs_kriging` point prediction |
+| 28 | `afs_krige_cv()` | yes | S3 `afs_kriging_cv` |
+| 29 | `afs_krige_surface()` | yes | S3 `afs_kriging` surface |
+| 30 | `afs_krige_block()` | yes | S3 `afs_kriging` block support |
+| 31 | `afs_regression_krige()` | yes | S3 `afs_kriging` response decomposition |
+| 32 | `afs_cokrige()` | yes, optional gstat | S3 `afs_kriging` + LMC diagnostics |
+| 33 | `afs_fit_geostat()` | yes | S3 `afs_model` joint likelihood fit |
+
+The table above begins the public registry; releases 0.5.0–0.7.0 add the following integrated functions: `afs_fit_rowcol()`, `afs_fit_ar1()`, `afs_ar1xar1()`, `afs_fit_ar1xar1()`, `afs_ar1xar1_profile()`, `afs_ar1xar1_diagnose()`, `afs_fit_spats()`, `afs_spatial_trend()`, `afs_effective_dimension()`, `afs_fit_spde()`, `afs_fit_spatial_glmm()`, `afs_compare()`, `afs_precision_gain()`, `afs_blue()`, `afs_blup()`, `afs_pev()`, `afs_sed()`, `afs_heritability()`, `afs_rank_stability()`, `afs_influence()`, `afs_outlier()`, `afs_local_anomaly()`, `afs_spatial_residuals()`, `afs_robust_sensitivity()`, `afs_bootstrap()`, `afs_variogram_boot()`, `afs_model_boot()`, `afs_precision_boot()`, and `afs_rank_boot()`. `AfsBootstrapSpec`, `AfsBayesSpec`, and `AfsDesignTarget` are all active validated specification contracts in the 1.0.0 grammar. Public functionality was implemented through 0.9.0 and is now frozen without adding a 76th function. The complete machine-readable function/version/file/test registry is shipped in `inst/validation/FUNCTION_REGISTRY_1.0.0.csv`.
+
+# Appendix B. Interpreting the complete 1.0.0 workflow
+
+The frozen 1.0.0 grammar is:
+
+**fieldbook/layout -> design semantics -> design-based baseline -> residual spatial diagnosis -> variography/anisotropy -> admissible candidate models -> classical/mixed/spatial comparison -> BLUE/BLUP/PEV/SED/heritability metrics -> precision gain with uncertainty -> simulation and operating characteristics -> future-design recommendation.**
+
+Each arrow represents a scientific decision. The package architecture is designed so that those decisions remain visible.
+
+# Final perspective
+
+A spatial field-trial workflow is strongest when the spatial model can be explained as a consequence of the experiment rather than as a correction applied after the fact.
+
+For a beginner using version 1.0.0, the recommended sequence is:
+
+**canonical data -> field geometry -> design semantics -> validation -> design-aware baseline -> residual diagnosis -> empirical variogram -> directional/anisotropy screen -> admissible family fitting -> multi-criterion ranking -> guarded kriging/CV when prediction is the scientific target.**
+
+For an advanced user, the sequence becomes:
+
+**canonical data -> design-aware baseline -> residual diagnosis -> spatial candidate generation -> defensible comparison -> target estimates and uncertainty -> stability analysis -> simulation -> future-design decision.**
+
+The purpose of `agriFieldSpatial` is to keep that grammar visible while allowing the analyst to move from a fieldbook to modern lattice, spline, geostatistical, Bayesian, and design-optimization workflows without disconnecting the analysis from randomization.
+
+# References

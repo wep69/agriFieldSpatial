@@ -1,0 +1,21 @@
+plot_id,row,col,block,nitrogen,yield,yield_unit,evidence_type
+M01,1,1,1,150,8.741,Mg ha-1,simulated
+M02,1,2,1,200,8.382,Mg ha-1,simulated
+M03,1,3,1,0,5.471,Mg ha-1,simulated
+M04,1,4,1,100,7.878,Mg ha-1,simulated
+M05,1,5,1,50,7.076,Mg ha-1,simulated
+M06,2,1,2,50,6.445,Mg ha-1,simulated
+M07,2,2,2,200,8.265,Mg ha-1,simulated
+M08,2,3,2,100,7.633,Mg ha-1,simulated
+M09,2,4,2,150,8.739,Mg ha-1,simulated
+M10,2,5,2,0,5.923,Mg ha-1,simulated
+M11,3,1,3,0,6.319,Mg ha-1,simulated
+M12,3,2,3,150,8.436,Mg ha-1,simulated
+M13,3,3,3,50,7.113,Mg ha-1,simulated
+M14,3,4,3,200,8.486,Mg ha-1,simulated
+M15,3,5,3,100,8.479,Mg ha-1,simulated
+M16,4,1,4,150,8.681,Mg ha-1,simulated
+M17,4,2,4,100,8.006,Mg ha-1,simulated
+M18,4,3,4,200,8.855,Mg ha-1,simulated
+M19,4,4,4,50,6.43,Mg ha-1,simulated
+M20,4,5,4,0,5.84,Mg ha-1,simulated

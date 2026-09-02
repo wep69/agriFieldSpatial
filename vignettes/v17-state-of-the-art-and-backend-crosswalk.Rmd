@@ -1,0 +1,392 @@
+---
+title: "agriFieldSpatial: State of the Art and Backend Crosswalk"
+author: "agriFieldSpatial development team"
+output: rmarkdown::html_vignette
+bibliography: references.bib
+vignette: >
+  %\VignetteIndexEntry{State of the Art and Backend Crosswalk}
+  %\VignetteEngine{knitr::rmarkdown}
+  %\VignetteEncoding{UTF-8}
+---
+
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(collapse = TRUE, comment = "#>")
+library(agriFieldSpatial)
+```
+
+# 1. Why a backend crosswalk is necessary
+
+`agriFieldSpatial` is an orchestration package. Its value does not come from replacing every mature spatial, mixed-model, simulation, or design package with an internal copy. It comes from making scientific roles explicit, translating only models that can be translated without changing meaning, retaining parameterization metadata, and comparing equivalent operations with independent numerical checks.
+
+The R ecosystem already contains mature tools for variography and kriging, P-spline field correction, genetic mixed models, Bayesian spatial inference, field-error simulation, and design generation. Python adds useful optional specialist engines for very large or custom workflows. The package therefore uses a capability registry rather than a single preferred brand.
+
+# 2. Learning objectives
+
+This vignette helps the reader identify which scientific operation belongs to which backend family, understand why similarly named covariance parameters can have different meanings, recognize when a translation is unsafe, distinguish automatic Tier-1 capabilities from Tier-2/3 expert routes, and document the exact engine used in an agronomic analysis.
+
+# 3. Core R-first principle
+
+The public API remains R-first. A user who never installs Python retains the canonical data/design workflow, diagnostics, native variography, reference kriging, native AR1×AR1 profile fitting, comparison/precision tools, bootstrap orchestration, simulation, decision rules, and reporting.
+
+Optional Python engines are used only when they add a clearly identified capability. The package never imports Python at load time and never silently selects a Python engine merely because it is installed.
+
+# 4. Capability tiers
+
+**Tier 1** operations are suitable for documented routine workflows after local validation. They have a stable package contract and a mature backend or native reference implementation.
+
+**Tier 2** operations are scientifically valuable but require more explicit diagnostics, specialized installation, or upstream features whose limitations must be reported.
+
+**Tier 3** operations are expert routes. They may involve custom bridges, backend-native priors/tuning, or numerical regimes that are not included in automatic selection.
+
+A tier is a package validation policy, not a ranking of scientific quality.
+
+# 5. Data, geometry, and design layer
+
+Canonical trial data and S7 specifications are native. `sf` can assist with geometry conversion when coordinates or CRS information require it, but field-trial row/column semantics do not require an `sf` object.
+
+Design semantics are native because upstream generators cannot infer the randomization of an already observed fieldbook. `FielDHub` is an optional generator for future designs. It provides traditional, augmented, unreplicated, and partially replicated designs and is particularly useful when the package needs candidate incidence rather than a new statistical estimator [@Murillo2021].
+
+# 6. Variography and geostatistical prediction
+
+`gstat` remains a central R backend for empirical variograms, covariance models, kriging, cokriging, and simulation [@Pebesma2004]. `geoR` provides complementary likelihood and geostatistical tools [@RibeiroDiggle2001]. The package also retains native reference calculations for important small cases so backend outputs can be checked against transparent equations.
+
+The crosswalk stores whether a family is admissible for empirical fitting, covariance use, kriging, anisotropy, nesting, likelihood, simulation, and automatic selection. A successful least-squares variogram fit does not automatically make a family a valid covariance model.
+
+# 7. Range parameters are not universally interchangeable
+
+One of the most common cross-backend errors is treating a parameter called “range” as the same quantity in all software. For an exponential covariance, a scale parameter may be converted into a practical range under a chosen correlation threshold. For a Matérn covariance, range can depend on the smoothness and parameterization. An SPDE implementation can use a range defined through the Matérn parameters rather than the direct scale used elsewhere.
+
+`agriFieldSpatial` therefore stores backend and parameterization with every covariance specification and prediction object. It does not convert a range merely by matching argument names.
+
+# 8. P-spline field models
+
+`SpATS` is a primary optional engine for two-dimensional P-spline correction in field trials. Its SAP/PSANOVA formulations are tailored to smooth spatial heterogeneity, and generalized heritability is available for relevant genotype models [@RodriguezAlvarez2018].
+
+The package checks genotype fixed/random semantics before calling the backend. Spatial trend extraction retains the spline specification and effective-dimension information where available. A smooth surface is not interpreted as proof that all field variation is environmental; design placement and treatment signal must still be considered.
+
+# 9. Mixed/genetic models
+
+`lme4`, `nlme`, and `sommer` provide different mixed-model capabilities. `nlme` remains useful for residual covariance structures such as one-dimensional AR1. `lme4` provides a widely used Gaussian mixed-model framework but does not natively supply the same residual spatial covariance family. `sommer` supports genetic and covariance structures particularly relevant to breeding applications [@CovarrubiasPazaran2016].
+
+The package standardizes BLUE/BLUP extraction only when the estimand can be identified. PEV and SED are capability-gated. A backend that does not expose or permit defensible reconstruction of prediction-error covariance is not assigned a fabricated PEV.
+
+# 10. AR1 and AR1×AR1
+
+A one-dimensional AR1 model and a separable AR1×AR1 model are different mathematical objects. The latter uses a Kronecker product of row and column correlation matrices. Treating it as an additive random row effect plus an additive random column effect changes the covariance structure.
+
+The native reference solver and Bayesian finite-grid route both preserve this distinction. A backend translation is accepted only if the separable structure is retained.
+
+# 11. Spatial GLMMs
+
+`glmmTMB` exposes several covariance structures with non-Gaussian likelihoods. Some upstream spatial structures have historically been documented with experimental status, so `agriFieldSpatial` keeps them out of routine automatic selection unless the current adapter/validation tier permits the requested combination.
+
+For counts or binary responses, the response family and link are part of the scientific contract. A Gaussian spatial analysis is not silently applied to a non-Gaussian response because a preferred covariance backend lacks the desired family.
+
+# 12. INLA and SPDE
+
+INLA provides a computationally efficient Bayesian route for latent Gaussian models, including Matérn fields represented through the SPDE construction. The package requires explicit PC-prior metadata for the SPDE route and retains mesh geometry and coordinate scale. Agricultural field-trial applications demonstrate the relevance of INLA/SPDE and lattice structures in this domain [@Selle2019].
+
+INLA is an optional external-repository dependency. Its absence must not prevent installation of the core package.
+
+# 13. Bayesian expert engines
+
+`spBayes` and `spNNGP` provide MCMC and nearest-neighbor Gaussian-process routes for continuous-space Bayesian sensitivity and large point-referenced datasets [@FinleyBanerjeeGelfand2015; @FinleyDattaBanerjee2022]. The 0.8.0 adapter requires backend-native priors, starting values, and tuning lists.
+
+PyMC is a Tier-3 bridge. The package does not translate a complex R design model into PyMC automatically. A validated user bridge is required because arbitrary cross-language translation of priors and random effects can change the model.
+
+# 14. Resistant geostatistical sensitivity
+
+`georob` is used as a sensitivity backend rather than as an automatic replacement for the primary model. Influence, local anomaly, and resistant analysis answer different questions. A plot flagged by a resistant diagnostic is not automatically a data error.
+
+The package records how estimates change under the sensitivity model and leaves data provenance decisions to the analyst.
+
+# 15. Simulation with FieldSimR
+
+FieldSimR is designed to simulate realistic plot-error components for field trials. Its published framework separates broad trend, local plot variation, noise, and extraneous variation and demonstrates using simulated trials to compare spatial analyses [@Werner2024].
+
+Release 1.0.0 retains FieldSimR as a valuable optional Tier-1 simulation backend for its documented domain. The package also supplies a native reference simulator so teaching and core validation do not require FieldSimR.
+
+The canonical CRAN page refreshed for the 1.0.0 audit reports FieldSimR 1.4.0. Development/project repositories can advance independently; version provenance is recorded rather than merged.
+
+# 16. Design generation with FielDHub
+
+FielDHub provides a broad design-generation interface for agricultural and life-science experiments [@Murillo2021]. Release 1.0.0 retains this adapter for candidate generation when alpha-lattice, augmented, p-rep, or specialized row-column structures exceed the native simple-design scope.
+
+The adapter validates field capacity and maps the returned incidence back into `AfsDesign`. The generated response is always absent; design generation and response simulation remain separate operations.
+
+The canonical CRAN page consulted for the release reports FielDHub 1.5.0, published 27 February 2026. The paper metadata and package metadata are distinct records and should not share one DOI.
+
+# 17. Python geostatistics as optional cross-checks
+
+GSTools, scikit-gstat, and PyKrige can provide useful alternative implementations for covariance models, variogram estimators, kriging, or large simulation tasks. Their role in `agriFieldSpatial` is optional numerical cross-checking or specialist extension.
+
+A cross-engine benchmark must first establish that the models are parameterized equivalently. Prediction differences are uninterpretable if one engine uses practical range and another uses a covariance scale without conversion.
+
+# 18. No backend is “best” in the abstract
+
+The scientifically appropriate engine depends on the response, field geometry, randomization, estimand, covariance structure, uncertainty framework, computational scale, and required diagnostics. A mature package can still be inappropriate for a specific model translation.
+
+`afs_capabilities()` therefore reports feature, engine, validation tier, response-family support, geometry support, installed version, implementation status, and readiness separately. `afs_doctor()` cross-references that registry with a frozen plan.
+
+# 19. Automatic routing and missing backends
+
+A missing optional backend is data, not a reason to silently substitute a scientifically different model. If SpATS is unavailable, the package may continue with other explicitly admissible candidates, but it does not relabel another smoother as SpATS. If INLA is missing, the Bayesian SPDE route is unavailable. If FielDHub is missing, simple native RCBD generation can still work, while specialized design requests fail or are excluded with a recorded reason.
+
+# 20. Cross-backend numerical validation
+
+Where equivalent models exist, the developer validation matrix should compare small frozen cases. Valuable comparisons include empirical semivariances, covariance values, kriging predictions and variances, AR1 correlation matrices, Matérn parameter transformations, mixed-model fixed effects, BLUPs, simulation moments, and design incidence.
+
+The goal is not universal bitwise equality. Optimizers and parameterizations can differ. A benchmark defines the quantity expected to agree and a tolerance appropriate for that quantity.
+
+# 21. Model comparison is above the backend layer
+
+`afs_compare()` receives standardized evidence from fitted models and applies comparability rules. It does not award preference to a backend brand. Likelihood criteria are used only when the likelihoods are comparable. Cross-validation metrics can be considered when the same target and folds are used. Missing metrics do not become automatic advantages.
+
+This separation lets the package compare a design-based baseline, a lattice model, a spline field model, and a continuous-space model while keeping their distinct assumptions visible.
+
+# 22. Precision is an estimand bundle
+
+Mean SED, mean PEV, CV RMSE, interval width, heritability, reliability, and rank stability describe different aspects of trial precision. A backend that can supply one quantity but not another remains useful, but unavailable quantities are reported as unavailable.
+
+The package never invents a generic “precision score” unless the researcher explicitly chooses a weighted decision rule.
+
+# 23. Backend versions in reports
+
+Every major model object should retain backend version when it can be detected. A paper that reports only “R was used” is insufficient for specialized spatial analyses. At minimum, the package version, engine, engine version, estimation method, covariance parameterization, seed for stochastic steps, and relevant control settings should be recoverable.
+
+# 24. Three crosswalk examples
+
+## 24.1 Wheat: P-spline versus lattice versus geostatistical
+
+Start with a design-aware baseline. Use SpATS for a smooth PSANOVA field, a separable AR1×AR1 model for lattice correlation, and a Matérn geostatistical model for continuous-space residual dependence. Compare only compatible inferential targets and show residual diagnostics for each. Do not call these three models equivalent spatial corrections merely because each changes genotype estimates.
+
+## 24.2 Disease counts: non-Gaussian spatial modeling
+
+For plot-level counts, use a count likelihood that reflects overdispersion if necessary. A Gaussian kriging backend does not become acceptable because it has a richer covariance menu. Compare `glmmTMB` or an admissible latent-Gaussian route while keeping the response family explicit.
+
+## 24.3 Future soybean design
+
+Use FielDHub to generate specialized candidate layouts, FieldSimR or the native simulator to generate plausible field processes, and package-native decision logic to compare and recommend designs. This illustrates the architectural principle: mature engines supply specialized operations while `agriFieldSpatial` preserves truth, constraints, paired comparisons, and decision auditability.
+
+# 25. Reference and metadata discipline
+
+Article DOI and package DOI are different metadata types. `10.21105/joss.03122` identifies the FielDHub paper, while `10.32614/CRAN.package.FielDHub` identifies the CRAN package record. The FieldSimR article DOI is `10.3389/fpls.2024.1330574`, while its CRAN package record has a separate package DOI.
+
+The verified BibTeX and RIS ledgers keep these records distinct. When a version cannot be confirmed from an authoritative repository, the package documentation should state that verification is needed rather than guessing.
+
+# 26. Capability crosswalk
+
+| Operation | Native/core | Primary optional R engine | Expert/optional route |
+|---|---|---|---|
+| design semantics | yes | FielDHub for generation | none |
+| empirical variogram | yes | gstat, geoR | scikit-gstat |
+| kriging | reference | gstat, geoR | PyKrige/GSTools |
+| row/column | orchestration | lme4/sommer | backend-specific |
+| AR1 | reference algebra | nlme/glmmTMB | none |
+| AR1×AR1 | native profile | validated adapters | Bayesian INLA grid |
+| 2-D P-spline | orchestration | SpATS | none |
+| Matérn SPDE | no core estimator | INLA | none |
+| spatial GLMM | orchestration | glmmTMB/INLA | custom expert |
+| resistant sensitivity | orchestration | georob | none |
+| spatial bootstrap | orchestration | model backends | future.apply |
+| Bayesian GP/MCMC | no core sampler | spBayes/spNNGP | PyMC bridge |
+| field simulation | yes | FieldSimR/gstat | GSTools |
+| design generation | simple native | FielDHub | none |
+| power/design decision | yes orchestration | fitted backends | none |
+
+# 27. What the capability registry should never imply
+
+An installed package is not automatically ready. A feature can be implemented but unavailable because its backend is missing. A backend can be installed but excluded from automatic selection because its validation tier is expert. A model family can be available for variogram fitting but inadmissible for covariance prediction.
+
+For this reason, `backend_available`, `feature_implemented`, and `ready` remain separate fields.
+
+# 28. State-of-the-art gap addressed by agriFieldSpatial
+
+The ecosystem contains strong specialist tools. The gap addressed here is the integrated, design-aware grammar connecting randomization semantics, residual spatial evidence, broad variography, competing spatial model families, guarded comparison, genetic estimands, uncertainty, simulation, and future-design decisions in one auditable workflow.
+
+The package's scientific contribution is therefore not a claim that one spatial engine is superior. It is the controlled passage between engines and decision stages without losing the experimental design.
+
+# 29. Validation checklist for a new backend adapter
+
+1. State the exact scientific operation.
+2. Record upstream version and authoritative documentation.
+3. Document parameterization conversion.
+4. Define supported response families and geometry.
+5. Define unsupported combinations explicitly.
+6. Build a frozen small numerical fixture.
+7. Compare with a native or second-engine reference where possible.
+8. Retain backend warnings/errors.
+9. Add at least three agronomic examples.
+10. Add local runtime tests.
+11. Assign a validation tier.
+12. Exclude the adapter from automatic routing until its required gates pass.
+
+
+# 30. Backend families should be compared by scientific contract
+
+A backend crosswalk is most useful when it describes the scientific contract rather than the software brand. For every adapter, at least six dimensions should be explicit: response family, mean structure, covariance structure, coordinate support, estimands, and uncertainty representation.
+
+For example, `gstat` and `geoR` can both support Gaussian geostatistical workflows, but their model objects, fitting functions, parameterizations, and prediction interfaces differ. `SpATS` represents spatial variation through penalized two-dimensional splines rather than a stationary covariance kernel. `glmmTMB` can combine non-Gaussian responses with structured covariance, but some spatial structures are documented as experimental. INLA represents latent Gaussian models through sparse precision matrices and can support SPDE approximations to Matérn fields. These are not interchangeable implementations of one generic “spatial model.”
+
+The package therefore standardizes only quantities whose meanings can be preserved. Backend-specific components remain accessible for expert inspection.
+
+# 31. Variogram and covariance parameterization crosswalk
+
+One of the most common sources of cross-package error is the word “range.” Depending on the family and engine, range may refer to a scale parameter, a distance at which correlation becomes small, or a practical range derived from another parameter. Matérn models add a smoothness parameter and can be parameterized through \(\kappa\), a direct scale, or a practical-range transformation.
+
+An adapter should document the transformation explicitly. A safe crosswalk contains:
+
+- the mathematical covariance or semivariogram equation;
+- parameter names used by `agriFieldSpatial`;
+- parameter names expected by the backend;
+- any practical-range conversion;
+- anisotropy angle convention;
+- whether the nugget is part of the covariance matrix, an independent measurement-error term, or handled elsewhere;
+- valid parameter bounds.
+
+A numerical fixture should verify at several distances that the converted parameters produce the intended covariance values. Matching labels are not enough.
+
+# 32. Coordinate semantics across engines
+
+Agricultural trials commonly store both row-column indices and metric coordinates. These serve different purposes. AR1 lattice models operate naturally on ordered row and column levels. Continuous-space geostatistical models require meaningful distances, generally in metric units. P-spline models can use numerical row/column positions but their smoothing scale should still be interpreted relative to plot spacing.
+
+An adapter must not silently treat row number 1, 2, 3 as meters when actual plot spacing is 5 m, unless the model is intentionally expressed in plot-index units. If coordinates are rescaled for numerical stability, the conversion must be stored so the fitted range can be reported in agronomically interpretable units.
+
+Orientation also matters. A clockwise anisotropy angle in one engine may correspond to a different convention in another. The crosswalk should include a frozen directional covariance test to prevent mirrored or rotated fields.
+
+# 33. Mixed-model and genetic-estimand crosswalk
+
+Spatial field-trial analyses often aim to estimate genotype or treatment effects rather than only a spatial surface. A backend crosswalk should therefore state whether genotype can be fixed, random, or both; whether blocks and incomplete blocks can be represented; whether prediction-error covariances are accessible; and what heritability definitions are supported.
+
+`lme4`, `sommer`, SpATS, and INLA differ substantially in the objects they expose. A standardized `afs_blup()` can only return a BLUP when the backend fitted the target as a random effect. `afs_blue()` requires a fixed-effect estimand. PEV and SED require prediction-error information, not merely a variance component. If the backend exposes only conditional variances or no covariance among prediction errors, the package should record that limitation.
+
+The crosswalk should never construct a “heritability” from whatever variance components happen to be present. Generalized, Cullis-type, and reliability-based summaries have distinct definitions.
+
+# 34. Lattice correlation versus continuous-space covariance
+
+AR1×AR1 and Matérn models can both describe nearby plots as correlated, but their assumptions differ. A separable AR1×AR1 model assumes correlation is a product of ordered row and column correlations. It is tied to the lattice and naturally handles different decay along the two axes. A Matérn model treats correlation as a function of continuous spatial distance, with optional geometric anisotropy.
+
+For a complete regular field, both can fit similar-looking residual surfaces. They should still be compared as different scientific models. Missing plots, irregular spacing, or nonrectangular fields can make the continuous-space representation more natural. Conversely, a trial laid out on a strict rectangular grid with clear row and column operational processes can support a lattice interpretation.
+
+`agriFieldSpatial` keeps the two model families separate in routing logs and comparison tables.
+
+# 35. P-splines versus covariance models
+
+SpATS uses a smooth surface to capture field trend, commonly through SAP or PSANOVA formulations. This approach is valuable when the field surface is smooth but not well represented by a stationary covariance with a small number of parameters. Effective dimension provides information about the complexity used by the smoother.
+
+A covariance model such as Matérn instead represents dependence stochastically through a covariance function. Its range and variance parameters have direct probabilistic interpretations. Kriging follows naturally from that representation.
+
+Neither representation is automatically superior. The choice depends on field geometry, the nature of the spatial variation, estimands, computational considerations, and diagnostics. The comparison layer should use compatible precision and predictive evidence rather than asking whether the parameter called “range” agrees with a spline smoothing parameter, which has no direct equivalence.
+
+# 36. Non-Gaussian response crosswalk
+
+Counts, binary incidence, proportions, and ordinal disease scores require attention to the response distribution. Transforming such data and then applying Gaussian kriging can change the estimand and complicate interpretation. Where a latent-Gaussian or GLMM backend is available, the response family and link should remain explicit.
+
+`glmmTMB` can handle several non-Gaussian families with structured covariance. INLA can represent many latent Gaussian models and link functions. Expert Bayesian engines can add further flexibility. Each route requires diagnostics appropriate to its family, not only Gaussian residual plots.
+
+The capability registry should therefore list supported response families per feature and backend. An installed spatial package with no validated count-data adapter does not become eligible for a count analysis.
+
+# 37. Simulation-engine crosswalk
+
+The native simulator is useful for frozen fixtures because its equations and random seeds are controlled by the package. `gstat` can provide conditional and unconditional geostatistical simulation for established covariance models. FieldSimR is specialized for realistic plant-breeding field error, including components such as spatial trend, random noise, and extraneous variation. Python tools such as GSTools can be valuable as expert cross-checks or for specialized covariance families.
+
+The same truth specification should not be passed blindly to every engine. Before cross-engine validation, parameterizations must be converted and the target quantity matched. A comparison of simulated empirical variograms is useful only when the covariance truth and nugget interpretation are identical.
+
+# 38. Design-generation crosswalk
+
+Simple RCBD generation can be implemented natively and is useful for dependency-light examples. Specialized augmented, p-rep, alpha-lattice, and row-column designs benefit from FielDHub or other established design tools.
+
+The orchestration layer adds value by standardizing field capacity, plot identifiers, treatment/check roles, seeds, and rejection reasons. It should not rewrite a specialized design algorithm merely to avoid a dependency.
+
+When multiple generation engines can create a nominally similar design, the incidence structure and randomization should be compared, not only the printed design name. A p-rep design with a different replication allocation is a different candidate even when both engines label it p-rep.
+
+# 39. Bayesian-backend crosswalk
+
+INLA, spBayes, spNNGP, and PyMC represent different computational strategies. INLA is well suited to latent Gaussian models and SPDE formulations with sparse precision matrices. spBayes provides MCMC-based spatial models. spNNGP scales Gaussian-process ideas through nearest-neighbor approximations. PyMC provides a general probabilistic-programming environment but requires an expert translation layer and a managed Python environment.
+
+Posterior summaries should not be standardized beyond what can be defined consistently. Priors are part of the model and must remain backend-specific when a mathematically exact translation is unavailable. Warmup, chain counts, convergence diagnostics, and posterior prediction behavior should be retained.
+
+An expert backend should remain Tier 3 until frozen calibration cases and runtime checks demonstrate that the adapter preserves the intended model.
+
+# 40. Resistant and influence-analysis crosswalk
+
+Influence diagnostics and resistant estimation address related but distinct questions. Leverage or deletion diagnostics ask how much one plot or cluster changes the fitted result. Local anomaly measures ask whether a residual is unusual relative to neighboring plots. `georob` can provide resistant geostatistical fitting that reduces sensitivity to contamination under its model assumptions.
+
+The package does not use a resistant fit as an automatic replacement for the primary model. Instead, it reports sensitivity. If conclusions change materially, the user should investigate data provenance, field events, harvest problems, pest patches, measurement error, or genuine biological heterogeneity.
+
+# 41. Cross-validation must preserve the prediction target
+
+A spatial CV comparison is meaningful only when candidates predict the same target under the same training/test partitions. Randomly holding out individual plots may be optimistic when nearby training plots remain available. Spatial-block CV can better assess extrapolation across local areas. Leave-one-out CV answers a different question again.
+
+When comparing backends, the package should freeze the folds externally and pass them to every candidate whenever possible. Backend-default CV partitions should not be compared as if they were the same experiment. Metrics should state whether predictions are latent-process, response-level, marginal, or conditional.
+
+# 42. Computational scale and numerical stability
+
+A backend can be scientifically appropriate but computationally impractical for a particular trial size. Dense Gaussian-process covariance matrices scale poorly as the number of plots grows. Sparse precision approaches, separable lattice structures, local neighborhoods, spline bases, or NNGP approximations can reduce computational cost.
+
+The capability registry can record scale guidance, but hard thresholds should be treated cautiously because hardware and model complexity differ. Runtime, memory, convergence, and approximation quality should be part of expert benchmarks.
+
+Numerical stabilization such as coordinate rescaling or jitter should be recorded. A prediction that required a large covariance jitter deserves a diagnostic flag rather than silent acceptance.
+
+# 43. Backend validation matrix for release engineering
+
+For each optional adapter, release engineering should identify a compact frozen test matrix. A useful matrix contains:
+
+| Dimension | Example levels |
+|---|---|
+| geometry | complete grid, missing plots, irregular coordinates |
+| response | Gaussian, count/binomial when supported |
+| target | treatment BLUE, genotype BLUP, spatial prediction |
+| covariance | isotropic, anisotropic, lattice |
+| uncertainty | analytic, bootstrap, posterior |
+| sample scale | small exact fixture, moderate agronomic fixture |
+
+Each test should state the expected invariant. For example, an exact fixture can require covariance equality to a tolerance, while an optimizer-based fit may require likelihood and parameter estimates to fall within a scientifically chosen tolerance.
+
+# 44. Automatic routing requires explicit exclusion rules
+
+An auto router should be easier to audit than a manual sequence, not harder. Each candidate needs an inclusion reason, an exclusion reason when omitted, a validation tier, required dependencies, response/geometry compatibility, and a record of any fallback.
+
+Examples of legitimate exclusions include:
+
+- AR1×AR1 excluded because the field is not a complete ordered lattice;
+- Gaussian geostatistics excluded because the response family is binomial and no validated link-based adapter is available;
+- SpATS excluded because the backend is not installed;
+- expert Bayesian MCMC excluded from automatic routing because its validation tier is Tier 3;
+- a variogram family excluded from kriging because it is not an admissible covariance model.
+
+These reasons should appear in the routing log rather than only as console messages.
+
+# 45. What state of the art means for this package
+
+The package should not define state of the art as having the longest menu of covariance functions. Its contribution is methodological integration with safeguards. A modern workflow should combine design semantics, spatial diagnosis, multiple admissible model families, uncertainty, genetic estimands, simulation-based operating characteristics, and future-design decisions without obscuring which engine produced which quantity.
+
+This orientation also makes the package suitable for teaching. Students can see why a model is introduced, what assumption it adds, which diagnostic evaluates it, and how its result changes the agronomic decision.
+
+# 46. Updating the crosswalk over time
+
+Backend versions and capabilities change. New covariance structures are added, experimental interfaces mature, packages are archived, and parameterization defaults can change. The crosswalk should therefore be treated as release metadata rather than a timeless table.
+
+For each major release, verify package versions from authoritative repositories, recheck documentation of adapters that affect automatic routing, and rerun frozen numerical fixtures. A change in an upstream default optimizer or covariance parameterization can require a new validation tier even when the R function name is unchanged.
+
+# 47. Practical checklist for choosing an engine
+
+Before choosing an engine, answer:
+
+1. What is the experimental unit and randomization structure?
+2. What is the response family and link?
+3. Are coordinates lattice indices or metric distances?
+4. Is the spatial process plausibly stationary, smoothly varying, or tied to row/column operations?
+5. Is the scientific target a treatment effect, genotype prediction, spatial surface, or future-design performance?
+6. Are prediction-error covariances required?
+7. Is a Bayesian posterior needed, or would frequentist uncertainty answer the question?
+8. Is the field regular enough for AR1×AR1?
+9. Are optional dependencies available and validated at the required tier?
+10. Can the chosen engine reproduce the needed diagnostics and reportable estimands?
+
+Only after these questions should computational convenience enter the decision.
+
+
+# 48. Final perspective
+
+The spatial-analysis ecosystem is rich enough that duplication would weaken rather than strengthen this project. `agriFieldSpatial` is most useful when it remains a scientifically strict orchestration layer: design first, model translation only when meaning is preserved, mature engines reused where appropriate, uncertainty explicit, and every automatic decision recoverable from metadata.

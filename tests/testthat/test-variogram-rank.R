@@ -1,0 +1,23 @@
+test_that("Pareto ranking does not pretend WLS AIC is available", {
+  g <- expand.grid(row = 1:5, col = 1:6)
+  g$plot <- seq_len(nrow(g)); g$y <- sin(g$col / 2) + cos(g$row / 2)
+  x <- afs_data(g, "y", "plot", row = "row", col = "col")
+  v <- suppressWarnings(afs_variogram(x, variable = "y", cutoff = 5, width = 0.75))
+  fits <- afs_variogram_fit(v, candidates = afs_variogram_candidates(v, families = c("exponential","spherical","gaussian")), method = "wls", backend = "native")
+  r <- suppressWarnings(afs_variogram_rank(fits))
+  expect_s3_class(r, "afs_vgm_rank")
+  expect_false(r$likelihood_comparable)
+  expect_true(length(r$selected) >= 1)
+  expect_true(all(r$selected %in% r$table$candidate))
+})
+
+test_that("weighted ranking requires explicit named weights", {
+  g <- expand.grid(row = 1:4, col = 1:5)
+  g$plot <- seq_len(nrow(g)); g$y <- sin(g$col) + cos(g$row)
+  x <- afs_data(g, "y", "plot", row = "row", col = "col")
+  v <- suppressWarnings(afs_variogram(x, variable = "y", cutoff = 4, width = 0.75))
+  fits <- afs_variogram_fit(v, candidates = afs_variogram_candidates(v, families = c("exponential","spherical")), method = "wls", backend = "native")
+  expect_error(afs_variogram_rank(fits, selection = "weighted"), class = "AFS_E_ARGUMENT")
+  r <- afs_variogram_rank(fits, selection = "weighted", weights = c(cv_rmse = 0.7, complexity = 0.3))
+  expect_length(r$selected, 1)
+})

@@ -1,0 +1,638 @@
+---
+title: "agriFieldSpatial: Field Data, Layout, and Experimental-Design Semantics"
+author: "agriFieldSpatial development team"
+output: rmarkdown::html_vignette
+bibliography: references.bib
+vignette: >
+  %\VignetteIndexEntry{agriFieldSpatial: Field Data, Layout, and Experimental-Design Semantics}
+  %\VignetteEngine{knitr::rmarkdown}
+  %\VignetteEncoding{UTF-8}
+---
+
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(collapse=TRUE, comment="#>")
+library(agriFieldSpatial)
+```
+
+# 1. Purpose
+
+This focused vignette develops the foundation used by every later spatial model in `agriFieldSpatial`: canonical data, physical layout, experimental-unit semantics, randomization roles, stable validation, and analysis planning. It is narrower than the central tutorial but goes deeper into the objects introduced in release 0.1.0.
+
+A field-trial analysis can fail before any model is fitted. Duplicate plot IDs, ambiguous treatment roles, collapsed missing cells, unrecorded checks, or row/column variables interpreted as statistical blocks can make later spatial calculations technically sophisticated but scientifically incorrect. Release 0.1.0 therefore treats these foundations as first-class analytical objects.
+
+# 2. Learning objectives
+
+After this vignette, the reader should be able to:
+
+1. distinguish an observed record from a persistent experimental unit;
+2. create an `afs_data` object without modifying observed responses;
+3. distinguish a missing response from a missing field cell;
+4. build `AfsField` geometry from row/column or metric coordinates;
+5. understand plot dimensions, orientation, holes, and acquisition order;
+6. encode an RCBD, augmented trial, or custom breeding structure as `AfsDesign`;
+7. use conservative automatic design recognition appropriately;
+8. inspect and update semantic roles explicitly;
+9. interpret the foundational validation table;
+10. recognize when target placement is strongly aligned with field direction;
+11. freeze a future spatial plan without fitting a model;
+12. use `afs_doctor()` to distinguish an unavailable optional backend from an invalid trial.
+
+# 3. Three object types answer three scientific questions
+
+`afs_data` answers **what was observed and which columns have declared roles**. `AfsField` answers **where the plots are and what physical geometry links them**. `AfsDesign` answers **what was randomized, what constitutes the experimental unit, and how treatment or genotype roles enter the experiment**.
+
+These questions overlap operationally but are not identical. A row-column grid does not prove a row-column randomization. A block identifier does not necessarily contain physical distance information. A genotype identifier is not the plot identifier. Preserving these distinctions allows later models to use geometry and design simultaneously without confusing them.
+
+# 4. Canonical data with `afs_data()`
+
+```{r}
+data(afs_maize_rcbd)
+
+maize <- afs_data(
+  afs_maize_rcbd,
+  response="yield",
+  plot_id="plot_id",
+  row="row",
+  col="col",
+  block="block",
+  treatment="nitrogen",
+  units=list(response="Mg ha-1")
+)
+maize
+```
+
+The constructor retains the original columns. It does not center, scale, transform, smooth, impute, or remove observations. The object receives a linked field specification, semantic roles, provenance metadata, and a deterministic SHA-256 hash.
+
+## 4.1 Why the plot ID is stricter than the response
+
+The response may be missing because harvest failed or a measurement was lost. The experimental unit still exists. By contrast, a duplicated plot ID creates ambiguity about identity and stops construction.
+
+```{r, eval=FALSE}
+bad_id <- afs_maize_rcbd
+bad_id$plot_id[2] <- bad_id$plot_id[1]
+afs_data(bad_id,"yield","plot_id",row="row",col="col")
+```
+
+The stable error class is `AFS_E_DUPLICATE_PLOT_ID`.
+
+## 4.2 Duplicate coordinates represent a different failure
+
+Two observed plots assigned to the same declared row-column cell create a geometry conflict. The package signals `AFS_E_DUPLICATE_CELL`. This distinction is important because duplicated identity and duplicated geometry require different fieldbook corrections.
+
+## 4.3 Treatment and genotype are not aliases
+
+A treatment factor can be a fixed agronomic intervention. A genotype factor can later be modeled fixed or random depending on the breeding question. Using the same column for both roles without an explicit comparison plan is rejected at the foundational layer.
+
+# 5. Field geometry with `afs_layout()`
+
+```{r}
+field <- afs_layout(
+  maize,
+  plot_width=1.2,
+  plot_length=4.5,
+  orientation="north-south"
+)
+field
+```
+
+An `AfsField` stores row, column, metric coordinates when available, plot dimensions, orientation, coordinate-unit metadata, missing cells, and geometry metadata.
+
+When physical dimensions are supplied, metric centers are derived from the row-column lattice. These centers are useful for future distance-based variography but do not change treatment allocation or response values.
+
+## 5.1 Rook adjacency
+
+A regular grid receives a sparse rook-neighbor matrix. Plots sharing a horizontal or vertical edge are neighbors. Diagonal neighbors are not included in this foundational adjacency. Later releases can construct queen, distance, or k-nearest-neighbor graphs explicitly.
+
+The sparse matrix is metadata, not a fitted spatial model.
+
+## 5.2 Serpentine acquisition
+
+```{r}
+field_serp <- afs_layout(
+  maize,
+  plot_width=1.2,
+  plot_length=4.5,
+  serpentine=TRUE
+)
+```
+
+Serpentine acquisition order may matter for sensor drift or data-entry provenance. It must not redefine physical neighbors. The layout object therefore stores acquisition order separately.
+
+## 5.3 Holes versus missing responses
+
+A drainage strip, access path, or unplanted cell can be declared as a hole only when it does not coincide with an observed plot. A missing response remains an observed plot with an `NA` outcome. Keeping those states distinct is essential for later spatial covariance and simulation.
+
+# 6. Design semantics with `afs_design()`
+
+```{r}
+maize_design <- afs_design(
+  maize,
+  type="rcbd",
+  block="block",
+  treatment="nitrogen",
+  fixed="treatment"
+)
+maize_design
+```
+
+The `AfsDesign` object stores the experimental-unit column, design type, declared block/replicate/treatment/genotype/check roles, fixed/random policy, incidence support, evidence, and routing metadata.
+
+The object is linked to the canonical data hash. If the canonical data state changes, an old design should not be reused silently.
+
+# 7. Conservative design auto-detection
+
+```{r}
+auto_design <- afs_design(
+  maize,
+  type="auto",
+  block="block",
+  treatment="nitrogen"
+)
+auto_design
+```
+
+In 0.1.0, auto-detection recognizes only simple evidence. A complete one-per-block treatment incidence supports RCBD. An explicit check role supports the augmented label. Ambiguous blocked incidence remains `custom`.
+
+This behavior prevents false certainty. More complex designs such as alpha-lattice, p-rep, and row-column arrangements should be identified from the original randomization record or generated design rather than guessed from naming conventions.
+
+# 8. Breeding example with checks
+
+```{r}
+data(afs_soy_augmented)
+
+soy <- afs_data(
+  afs_soy_augmented,
+  response="yield",
+  plot_id="plot_id",
+  row="row",
+  col="col",
+  block="block",
+  genotype="genotype",
+  check="check"
+)
+
+soy_design <- afs_design(
+  soy,
+  type="augmented",
+  block="block",
+  genotype="genotype",
+  check="check"
+)
+soy_design
+```
+
+The check role is not treated as a cosmetic label. Repeated checks and unreplicated new entries play different roles in augmented designs. Later releases will use that structure when comparing spatial adjustment and genotype prediction.
+
+# 9. Inspect and update semantic roles
+
+```{r}
+afs_roles(maize)
+```
+
+The role table makes the semantic state readable. Updating a role returns the updated object and the role table together.
+
+```{r}
+role_update <- afs_roles(
+  maize,
+  treatment="nitrogen",
+  fixed="treatment"
+)
+role_update
+```
+
+If an incompatible role is already present, replacement requires `overwrite=TRUE`. This requirement is useful when a legacy import has been interpreted incorrectly and the analyst is intentionally correcting the declaration.
+
+# 10. Foundational validation
+
+```{r}
+validation <- afs_validate(maize, maize_design)
+validation
+```
+
+The audit is deliberately non-destructive. Its output has one row per check with a status, stable code, readable message, and optional detail.
+
+## 10.1 Identity check
+
+Confirms that the experimental-unit ID remains unique.
+
+## 10.2 Geometry check
+
+Confirms that at least one complete coordinate system is present and that the field layout remains usable.
+
+## 10.3 Design check
+
+Confirms that design semantics are available. A geometry-only object can still be mapped, but design-aware inference cannot proceed without an experimental design.
+
+## 10.4 Support check
+
+Reports whether declared target levels have observed support. This is not yet a complete estimability analysis.
+
+## 10.5 Missingness check
+
+Reports the fraction and count of missing response values. Missingness creates a warning rather than automatic imputation.
+
+## 10.6 Spacing check
+
+Reports whether the row-column index spacing is regular. Irregular spacing can be scientifically legitimate but affects which future spatial structures are plausible.
+
+## 10.7 Foundational estimability screen
+
+The 0.1.0 screen checks observed support and the column rank of a foundational block-plus-target model matrix. Contrast-specific and model-specific estimability remain part of the design-based baseline release because they depend on the fitted mean/randomization structure.
+
+# 11. Spatial confounding screen
+
+A treatment laid out one treatment per row can be difficult to separate from a row-direction field gradient. The package therefore checks for complete target alignment with row and column directions when those variables are available.
+
+The warning `AFS_W_SPATIAL_CONFOUNDING` means that the eventual spatial model needs careful interpretation. It does not prove that the treatment is ineffective, and it does not authorize subtracting a smooth trend before analysis.
+
+This is one of the main reasons `AfsField` and `AfsDesign` remain separate objects: confounding can be diagnosed only when physical position and treatment allocation are considered together.
+
+# 12. Descriptive field mapping
+
+```{r}
+afs_field_map(
+  maize,
+  value="yield",
+  label="plot_id"
+)
+```
+
+Treatment placement:
+
+```{r}
+afs_field_map(
+  maize,
+  fill="nitrogen",
+  label="plot_id"
+)
+```
+
+A field map answers questions such as: Was the fieldbook mapped correctly? Are plots in the intended positions? Is treatment allocation strongly directional? Are missing grid cells visible? Are unexpected values localized?
+
+It does not answer whether residual spatial covariance remains after the design is modeled. That distinction prevents a visually compelling map from being mistaken for a formal spatial diagnosis.
+
+# 13. Mapping a standalone `AfsField`
+
+```{r}
+afs_field_map(field)
+```
+
+When a standalone field object has no linked trial variables, the map shows geometry and occupancy only. `value`, `fill`, and `label` refer to trial variables and are therefore ignored with a warning in this context.
+
+# 14. Freeze the analysis intent with `afs_plan()`
+
+```{r}
+plan <- afs_plan(
+  maize,
+  maize_design,
+  goal="inference",
+  spatial="screen",
+  variogram="auto",
+  uncertainty="none",
+  seed=260831
+)
+plan
+```
+
+The plan does not fit a model. It stores the question that later model fitting should answer.
+
+For treatment inference, a spatial screening plan can include the design-based baseline and a small set of plausible spatial candidates. For genotype selection, a fuller candidate set may be justified. Explicit candidate requests can be made strict so missing backends are identified before a long analysis begins.
+
+# 15. Plan hashes and reproducibility
+
+The plan hash depends on the canonical data hash, design metadata, scientific goal, genotype role, spatial policy, variogram policy, uncertainty layer, candidate set, seed, and plan metadata.
+
+Changing the scientific settings changes the hash. This provides a compact way to verify that a saved analysis result corresponds to the intended plan.
+
+The hash does not prove that the statistical model was correct. It proves that the specification state can be identified.
+
+# 16. Capability registry
+
+```{r}
+caps <- afs_capabilities(details=FALSE)
+caps
+```
+
+The registry distinguishes current core features from future backend capabilities. It keeps `feature_implemented`, `backend_available`, and `ready` separate, so an installed engine is never presented as an implemented package feature or as scientific validation.
+
+This distinction is essential for a package that will orchestrate multiple mature engines. `gstat` and `geoR` will later support geostatistical operations [@Pebesma2004; @RibeiroDiggle2001]. `SpATS` will support two-dimensional P-spline field correction [@RodriguezAlvarez2018]. `sommer` will support mixed/genetic components [@CovarrubiasPazaran2016]. The public API remains organized by the agronomic question rather than by package brand.
+
+# 17. Local readiness with `afs_doctor()`
+
+```{r}
+afs_doctor(plan, verbose=FALSE)
+```
+
+The doctor cross-references a frozen plan with the registry. It never installs packages and does not modify the user's system. In release 0.1.0, future model families are reported as planned even when their upstream backend is already available locally.
+
+A research computer with many optional engines may show broad readiness. A classroom computer may have only the core. Both can still use release 0.1.0 correctly.
+
+# 18. Complete 0.1.0 workflow: maize RCBD
+
+```{r}
+data(afs_maize_rcbd)
+
+x <- afs_data(
+  afs_maize_rcbd,
+  response="yield",
+  plot_id="plot_id",
+  row="row",
+  col="col",
+  block="block",
+  treatment="nitrogen"
+)
+
+f <- afs_layout(
+  x,
+  plot_width=1.2,
+  plot_length=4.5
+)
+
+d <- afs_design(
+  x,
+  type="rcbd",
+  block="block",
+  treatment="nitrogen",
+  fixed="treatment"
+)
+
+v <- afs_validate(x,d)
+print(v)
+
+afs_field_map(x,value="yield")
+
+p <- afs_plan(
+  x,d,
+  goal="inference",
+  spatial="screen",
+  seed=260831
+)
+
+afs_doctor(p,verbose=FALSE)
+```
+
+The scientific interpretation is straightforward: the fieldbook is structurally coherent, the physical field is defined, the RCBD semantics are explicit, the data remain unchanged, and the intended later spatial screen has been frozen. No spatial correction has yet been claimed.
+
+
+# 18A. Import patterns for real fieldbooks
+
+Real fieldbooks rarely arrive with the exact column names used in teaching data. They may come from spreadsheets, breeding databases, sensor exports, or manually assembled CSV files. Release 0.1.0 intentionally accepts ordinary data frames/tibbles and asks the analyst to map roles explicitly.
+
+A recommended import sequence is:
+
+1. read the source without changing values;
+2. preserve the original source file read-only;
+3. inspect column types and missing values;
+4. create a small data dictionary identifying response, plot ID, geometry, and design columns;
+5. call `afs_data()` with explicit role names;
+6. compare the canonical row count and response vector with the source;
+7. create `AfsField` and `AfsDesign` separately;
+8. save the validation output before any advanced modeling.
+
+This workflow also makes unit conversions explicit. If coordinates are converted from centimeters to meters, the converted columns or transformation code should remain part of the reproducible import script rather than being hidden inside a later model call.
+
+# 18B. Boundaries of automatic design recognition
+
+The conservative recognizer in 0.1.0 is intentionally not a general design-classification algorithm. An RCBD can be recognized from complete one-per-block incidence when the block and target roles are already declared. An augmented design can be supported when a check role is explicit. More complex designs depend on information that incidence alone may not preserve.
+
+For example, two incomplete-block designs can have similar replication counts while differing in concurrence structure. A p-rep trial depends on which entries are replicated and how. A row-column design depends on the randomization structure, not merely the existence of row and column coordinates. These cases should be declared explicitly or imported from a verified design generator rather than inferred from names.
+
+
+# 19. Complete 0.1.0 workflow: breeding selection
+
+```{r}
+data(afs_wheat_grid)
+
+g <- afs_data(
+  afs_wheat_grid,
+  response="yield",
+  plot_id="plot_id",
+  row="row",
+  col="col",
+  block="block",
+  genotype="genotype"
+)
+
+gd <- afs_design(
+  g,
+  type="custom",
+  block="block",
+  genotype="genotype",
+  random="genotype"
+)
+
+gv <- afs_validate(g,gd)
+print(gv)
+
+gp <- afs_plan(
+  g,gd,
+  goal="selection",
+  genotype="random",
+  spatial="full",
+  seed=260831,
+  strict=FALSE
+)
+
+afs_doctor(gp,verbose=FALSE)
+```
+
+Here the future target is genotype prediction rather than a fixed treatment contrast. The design and plan record that difference before any BLUP backend is used.
+
+# 20. Common mistakes prevented by the foundations release
+
+## 20.1 Using the row number as the block because both are integers
+
+A row is geometry until the randomization says otherwise. Use `afs_design()` for blocking and `afs_layout()` for geometry.
+
+## 20.2 Compressing away missing cells
+
+Removing an empty physical position changes field geometry. Keep holes and missing plots explicit.
+
+## 20.3 Imputing a missing response during import
+
+`afs_data()` preserves `NA`. Imputation, when scientifically justified, belongs to a model or explicit preprocessing decision with metadata.
+
+## 20.4 Guessing the design from names
+
+`type="auto"` remains conservative. Original randomization records take priority.
+
+## 20.5 Treating a raw yield gradient as residual spatial dependence
+
+Use the field map for reconnaissance. Residual diagnosis begins after the design-based baseline is fitted in the next release.
+
+## 20.6 Installing every possible backend before the question is defined
+
+Freeze the plan first. Use `afs_doctor()` to identify only the needed optional capabilities.
+
+# 21. Minimum data dictionary for a defensible fieldbook
+
+A fieldbook intended for later spatial analysis should preserve, where applicable:
+
+- persistent plot ID;
+- response name and unit;
+- row and column indices;
+- metric coordinates or plot dimensions;
+- coordinate units and CRS when georeferenced;
+- block and replicate identifiers;
+- treatment and genotype identifiers;
+- check indicator;
+- whole-plot/subplot identifiers in hierarchical designs;
+- missing-plot reason when known;
+- measurement provenance;
+- physical orientation and unusual field features.
+
+Not every experiment needs every field. The important point is that absent information should remain absent rather than being inferred silently from unrelated columns.
+
+# 22. Reporting checklist for release 0.1.0
+
+Before moving to advanced spatial modeling, report:
+
+- the experimental unit;
+- the unique plot ID;
+- the response and units;
+- the coordinate system used;
+- plot dimensions and orientation if relevant;
+- block/replicate structure;
+- treatment/genotype/check roles;
+- fixed/random policy;
+- missing responses and physical holes separately;
+- validation warnings and failures;
+- evidence of directional confounding;
+- the analysis goal and candidate spatial scope;
+- the seed and hashes used to freeze the plan;
+- optional backend availability;
+- whether the dataset is simulated or field evidence.
+
+# 23. Transition to release 0.2.0
+
+The next release will add design-based baseline models and residual spatial diagnostics. That is intentionally the next step rather than immediate variogram fitting.
+
+The preferred sequence is:
+
+**canonical fieldbook -> design semantics -> baseline model -> residual field diagnostics -> variography only when scientifically justified.**
+
+This order preserves the distinction between treatment signal and spatial nuisance variation.
+
+
+
+# 22A. Static versus runtime validation
+
+The package source includes structural checks and tests, but a source archive should not be called runtime-validated until R has actually parsed, installed, tested, and checked it. The local validation document therefore asks the user or developer to run `roxygen2`, `testthat`, `R CMD build`, and `R CMD check --as-cran` on Windows.
+
+For a research project, keep the resulting `sessionInfo()`, test log, check log, rendered vignette, and tarball SHA-256 with the analysis record. These artifacts answer a different question from the trial-data hash: the trial hash identifies scientific input state, while the tarball hash identifies the software source that analyzed it.
+
+# 22B. What should remain unchanged between handoffs
+
+When a fieldbook moves from field team to analyst, the source plot IDs, raw response values, declared geometry, and known randomization should be preserved. Derived objects may add metadata, but they should not silently rewrite the source evidence.
+
+A useful handoff package therefore contains the raw source, an import script, the canonical object construction code, a design declaration, the validation table, and the field map. If later corrections are necessary, make them in a new auditable data state and regenerate the hashes rather than overwriting the previous record.
+
+
+# 23. Stable conditions and audit-friendly failures
+
+The package uses stable condition classes because a field-trial workflow often becomes part of a larger script, teaching interface, or automated report. A user-facing error therefore contains both a readable explanation and a stable code. The code can be tested programmatically even if wording improves in a later release.
+
+Examples include `AFS_E_DUPLICATE_PLOT_ID` for repeated experimental-unit identifiers, `AFS_E_DUPLICATE_CELL` for conflicting field positions, `AFS_E_COORDINATE_INVALID` for unusable geometry, `AFS_E_DESIGN_UNDEFINED` when the experimental design cannot support a design-aware plan, `AFS_E_DESIGN_INCONSISTENT` for contradictory roles, and `AFS_E_BACKEND_CAPABILITY` when an explicitly requested future capability is unknown or unavailable under a strict plan.
+
+Warnings are kept separate from failures. `AFS_W_SPATIAL_CONFOUNDING`, for example, does not invalidate a dataset automatically. It records a scientific limitation that later model comparison must address. This distinction supports transparent reports: a warning can remain visible without forcing arbitrary data editing.
+
+# 24. Why S7 is used only for specifications
+
+Release 0.1.0 uses S7 for `AfsField`, `AfsDesign`, and `AfsSpatialPlan` because these are small objects whose internal consistency matters scientifically. A field specification should not accept negative plot dimensions. A design should not accept duplicated plot IDs. A plan should not accept an invalid seed.
+
+The package does not intend to make every later fitted object S7. Large model results, tables, predictions, bootstrap summaries, and maps will remain S3 where that improves interoperability with the established R statistical and spatial ecosystem. The architecture is therefore hybrid by design rather than an object-system demonstration.
+
+The additional classes `AfsVariogramSpec`, `AfsModelSpec`, `AfsBootstrapSpec`, `AfsBayesSpec`, and `AfsDesignTarget` are defined in 0.1.0 so downstream contracts can stabilize early. Their analytical engines are not yet implemented and should not be interpreted as available simply because the specification class exists.
+
+# 25. Classroom and research use
+
+In a classroom, a useful exercise is to give students the same response vector with three different metadata errors: duplicated plot IDs, swapped row-column coordinates, and treatment perfectly aligned with field rows. The numerical response is unchanged, but the scientific status of the fieldbook is not. Students can use the stable validation output to explain why model fitting should not start from all three tables in the same way.
+
+In research, the same foundation supports handoff between teams. A field technician can deliver the fieldbook and physical geometry; the experimentalist can declare the randomization; the analyst can freeze a plan; and a later computational environment can check backend readiness. The hashes and role registry make those handoffs easier to audit.
+
+# 26. A minimal reproducibility record
+
+For each real trial, save the original fieldbook read-only, the code that creates `afs_data`, the `AfsDesign` declaration, the validation output, the raw field map, the frozen plan, and `afs_capabilities(details=TRUE)`. When the advanced release is used later, those objects document what information was available before spatial model fitting began.
+
+This record is especially valuable when results are revised months later. A changed model should not require guessing whether the original plot coordinates, role declarations, or missing-cell definitions were also changed.
+
+# 27. How the 0.1.0 objects are used by formal variography in 0.3.0
+
+The foundational objects remain active after variography is introduced. `afs_variogram()` does not rediscover geometry from arbitrary column names. It receives coordinate semantics through the canonical `afs_data`/`AfsField` state and receives the preferred adjusted target through an `afs_model`. This means the apparently simple decisions made in this vignette continue to determine what spatial distance and residual variation mean in release 0.3.0.
+
+A useful integration exercise is therefore:
+
+```{r bridge-030, eval=FALSE}
+data(afs_wheat_grid)
+
+x <- afs_data(
+  afs_wheat_grid, "yield", "plot_id",
+  row="row", col="col", block="block", genotype="genotype"
+)
+d <- afs_design(x, "rcbd", block="block", genotype="genotype", fixed="genotype")
+afs_validate(x, d)
+
+m0 <- afs_fit_classical(yield ~ block + genotype, x, d)
+vg <- afs_variogram(m0, n_lags=8)
+
+afs_variogram_candidates(
+  vg,
+  target="fit",
+  families=c("exponential", "spherical", "gaussian", "matern")
+)
+```
+
+The important interpretation is not that the 0.1.0 workflow has been replaced. It has become the provenance layer for the 0.3.0 workflow. Plot identity, holes, coordinate choice, genotype role, block declaration and fixed/random policy remain visible when the empirical variogram is created.
+
+This continuity is especially important for irregular fields. If metric coordinates are available, they should be declared at construction rather than reconstructed after model fitting. If only row-column indices are available, the variogram records that distances are expressed on a row-column index scale. Later kriging in 0.4.0 can then decide whether that geometry is adequate without rewriting the original field description.
+
+# Final perspective
+
+The 0.1.0 foundation is strict because later spatial statistics cannot recover experimental semantics that were never encoded. A reliable analysis therefore begins before the first covariance parameter is estimated.
+
+For this release, the complete executable grammar is:
+
+**`afs_data()` -> `afs_layout()` -> `afs_design()` -> `afs_roles()` when needed -> `afs_validate()` -> `afs_field_map()` -> `afs_plan()` -> `afs_doctor()`.**
+
+That grammar creates a stable bridge from the original fieldbook to the more advanced lattice, spline, geostatistical, bootstrap, Bayesian, simulation, and design-optimization modules planned for later releases.
+
+# References
+
+# 30. Coordinate provenance becomes prediction provenance in 0.4.0
+
+Version 0.4.0 makes the consequences of foundational coordinate choices even more visible. `afs_krige()`, `afs_krige_surface()`, `afs_krige_block()`, `afs_krige_cv()`, and `afs_fit_geostat()` all inherit the canonical geometry rather than rediscovering coordinates from arbitrary column names. A row-column grid therefore continues to mean lattice distance unless metric `x/y` coordinates were explicitly declared.
+
+This matters for prediction. A kriging range estimated in row-column units is not a metre-scale range. A block width of one is not automatically one metre. An extrapolation flag is computed relative to the same canonical spatial support. The field object created at the beginning of the analysis is thus part of the scientific provenance of every later map and prediction variance.
+
+Before using the 0.4.0 prediction layer, verify that coordinate units, orientation, plot dimensions, missing cells, and stable plot IDs are the ones intended for inference. Correcting a coordinate error after variogram fitting invalidates the covariance model and all downstream predictions.
+
+# 31. Experimental roles remain protected during kriging
+
+The 0.4.0 API intentionally reuses the treatment, genotype, and block roles stored by `afs_data()` and `afs_design()`. Raw-response kriging is guarded when those roles are present because spatial prediction must not silently become a pre-processing filter that erases experimental signal.
+
+The preferred handoff is therefore:
+
+```r
+m0 <- afs_fit_classical(yield ~ block + genotype, wheat, wd)
+vg <- afs_variogram(m0)
+vf <- afs_variogram_fit(vg, family="exponential", backend="native")
+afs_krige(m0, vf, data.frame(row=6.5, col=9.5), backend="native")
+```
+
+The foundational design object is not discarded when the analysis becomes spatial. It remains the reason the spatial target can be defined as a residual or latent environmental process rather than as an unqualified raw response.
+
+
+
+## Release 1.0.0 continuity note
+
+The data and design contracts introduced in this vignette remain authoritative in later releases. Simulation, Bayesian analysis, power calculations, and future-design recommendation do not bypass `AfsField` or `AfsDesign`. They reuse plot identifiers, coordinate units, treatment/genotype roles, experimental-unit declarations, and fixed/random policy established here. This continuity is deliberate because spatial uncertainty cannot repair an incorrectly encoded randomization. Before using any later workflow, verify that row and column indices describe the actual field layout, metric coordinates use documented units when continuous-space models are intended, and treatment or genotype roles correspond to the experimental protocol. Hashes and routing logs added by later versions trace back to these foundational objects, allowing a reviewer to determine whether two analyses used the same field semantics rather than merely similarly named columns.
+
+# 32. Pre-prediction checklist for the canonical field object
+
+Before a 0.4.0 prediction is accepted, inspect the canonical state one more time. A fieldbook that was adequate for a non-spatial ANOVA can still be inadequate for distance-based prediction if coordinate precision, plot spacing, duplicated locations, or missing-cell geometry were never checked.
+
+A useful audit is to print `afs_layout()`, confirm the coordinate roles with `afs_roles()`, rerun `afs_validate()`, and compare a raw allocation map with the residual map from the baseline. The prediction model should inherit the same plot IDs and coordinate system. If a data correction changes any coordinate, plot identity, treatment role, or block label, rebuild the canonical object and all downstream spatial objects rather than mutating an already fitted variogram.
+
+This provenance rule is especially important when data arrive from GIS, drone, proximal-sensor, or machine-log sources. Coordinate reprojection, snapping, aggregation, and plot-centroid construction are analytical operations. Record them before the data enter `afs_data()`. The package can validate the geometry it receives, but it cannot reconstruct undocumented preprocessing.
+
+A final audit should also confirm that missing plots, check entries, and border positions are represented explicitly rather than reconstructed later from assumptions.

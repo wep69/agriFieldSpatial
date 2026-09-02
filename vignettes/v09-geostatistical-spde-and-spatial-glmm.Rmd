@@ -1,0 +1,540 @@
+---
+title: "Continuous-Space SPDE and Spatial GLMM Workflows"
+output: rmarkdown::html_vignette
+vignette: >
+  %\VignetteIndexEntry{Continuous-Space SPDE and Spatial GLMM Workflows}
+  %\VignetteEngine{knitr::rmarkdown}
+  %\VignetteEncoding{UTF-8}
+bibliography: references.bib
+---
+
+> **Release:** `agriFieldSpatial` 0.5.0  
+> **Validation tier:** advanced/Tier 2.  
+> **Backends:** optional INLA and `glmmTMB`; never installed automatically.
+
+# 1. Why this advanced vignette exists
+
+Not every agricultural response is Gaussian and not every field is best described by a rectangular lattice. Disease incidence, pest counts, emergence proportions, ordinal symptoms, and irregularly positioned field observations can require a spatial model beyond Gaussian row/column or AR1×AR1 structures.
+
+Version 0.5.0 therefore exposes two advanced routes. `afs_fit_spde()` represents a continuous-space Matérn field with the INLA SPDE framework. `afs_fit_spatial_glmm()` provides structured spatial mixed models, primarily through `glmmTMB`, for supported non-Gaussian families. These routes are labelled Tier 2 because geometry, family parameterization, priors, structured covariance, and backend diagnostics require additional local validation.
+
+The INLA field-trial literature demonstrates the value of flexible Matérn/SPDE modelling for agricultural trials [@Selle2019]. `agriFieldSpatial` retains that flexibility while insisting that randomization and scientific roles remain visible.
+
+# 2. Learning objectives
+
+After this vignette, the reader should be able to:
+
+1. distinguish lattice correlation from continuous-space covariance;
+2. explain the role of a Matérn range and marginal standard deviation;
+3. understand why an SPDE mesh is part of the model, not only a computational detail;
+4. specify PC-prior statements for range and spatial standard deviation;
+5. retain design random effects as iid terms in the INLA model;
+6. choose a response family before choosing a spatial covariance;
+7. identify when `glmmTMB` spatial structures are Tier-2 sensitivity tools;
+8. avoid using zero-inflation or spatial correlation merely because a response contains zeros;
+9. retain backend warnings and predictive diagnostics;
+10. know what 0.5.0 does not yet harmonize across Bayesian and frequentist engines.
+
+# 3. Public functions
+
+| Function | Purpose |
+|---|---|
+| `afs_fit_spde()` | continuous-space Matérn field through INLA SPDE |
+| `afs_fit_spatial_glmm()` | Gaussian/non-Gaussian structured spatial mixed model |
+| `afs_spatial_trend()` | extract retained SPDE mesh-node field summaries |
+| `afs_capabilities()` | inspect backend availability/tier |
+| `afs_doctor()` | preflight a planned workflow |
+
+# 4. Continuous-space versus lattice models
+
+AR1×AR1 uses row/column lag. A Matérn process uses physical distance. For two locations separated by the same metric distance, the stationary isotropic model gives the same covariance regardless of whether the separation is horizontal, vertical, or diagonal, unless anisotropy or another extension is specified.
+
+This distinction is essential when plot dimensions differ strongly, the field is irregular, or the sampling geometry is not a complete grid.
+
+# 5. Prepare metric coordinates
+
+```r
+library(agriFieldSpatial)
+data(afs_wheat_grid)
+
+wheat_xy <- transform(
+  afs_wheat_grid,
+  x = col * 2.0,
+  y = row * 5.0
+)
+
+field <- afs_data(
+  wheat_xy,
+  response = "yield",
+  plot_id = "plot_id",
+  x = "x",
+  y = "y",
+  block = "block",
+  genotype = "genotype"
+)
+
+design <- afs_design(
+  field,
+  type = "rcbd",
+  block = "block",
+  genotype = "genotype",
+  fixed = "genotype",
+  random = "block"
+)
+```
+
+The coordinate units must be scientifically documented. Multiplying row/column indices by plausible plot dimensions is acceptable only when those dimensions are known for the actual experiment. In this teaching example the transformation is illustrative.
+
+# 6. SPDE concept
+
+The Matérn covariance family is represented through a stochastic partial differential equation and a finite mesh. Rather than creating one latent field value for every possible coordinate, INLA represents the field over mesh basis functions and projects it to observations.
+
+The mesh therefore affects approximation quality and computational cost. A mesh with very large triangles can underrepresent local variation. An unnecessarily dense mesh increases computation and may interact with prior assumptions.
+
+# 7. PC priors
+
+`afs_fit_spde()` uses explicit probability statements for range and marginal spatial standard deviation. A pair
+
+```r
+prior_range = c(r0, p_r)
+```
+
+is passed to the INLA PC-Matérn construction as a statement involving the probability that the range is below the threshold `r0`. Likewise,
+
+```r
+prior_sigma = c(s0, p_s)
+```
+
+controls the prior tail for the spatial standard deviation.
+
+Defaults are data/extent-informed starting policies for this package layer, not universal agronomic priors. Production analyses should state prior rationale.
+
+# 8. Fit a Gaussian SPDE field
+
+```r
+if (requireNamespace("INLA", quietly = TRUE)) {
+  spde_model <- afs_fit_spde(
+    yield ~ genotype,
+    field,
+    design,
+    coordinates = c("x", "y"),
+    prior_range = c(20, 0.05),
+    prior_sigma = c(5, 0.05),
+    family = "gaussian"
+  )
+}
+```
+
+The wrapper adds `block` as an iid random term because it was declared random in `AfsDesign`. If a random role also appears in the fixed formula, the fit is rejected rather than double-counting the same scientific effect.
+
+# 9. What the fitted object retains
+
+The SPDE `afs_model` keeps:
+
+- original canonical data and design;
+- analysis rows;
+- coordinate columns;
+- mesh;
+- SPDE object;
+- INLA stack;
+- PC-prior settings;
+- fitted-value summaries;
+- mesh-node spatial summaries;
+- WAIC/DIC when returned;
+- random design groups;
+- backend/routing metadata;
+- warnings and validation tier.
+
+This retention allows a reviewer to reconstruct the computational model rather than receiving only a final map.
+
+# 10. Extract the spatial field
+
+```r
+if (exists("spde_model")) {
+  latent <- afs_spatial_trend(spde_model, se = TRUE)
+  latent
+}
+```
+
+For SPDE, the current 0.5.0 extraction represents retained mesh-node summaries. It is not silently advertised as a regular observation-grid raster. Projection to an arbitrary prediction grid is a distinct operation and should preserve projection uncertainty and support semantics.
+
+# 11. Duplicate locations
+
+The 0.5.0 SPDE adapter rejects duplicate metric coordinates unless an explicit replicate model is developed. Two observations at the same location can be scientifically legitimate, but they require a clear hierarchical interpretation. Silently jittering coordinates would change the spatial model and is therefore not permitted.
+
+# 12. Spatial GLMMs
+
+A non-Gaussian response requires the response distribution to be chosen before interpreting spatial covariance.
+
+For a pest count, a Poisson spatial model can be represented conceptually as
+
+\[
+Y_i \sim \operatorname{Poisson}(\mu_i),
+\qquad
+\log(\mu_i) = X_i\beta + b_i + s_i,
+\]
+
+where `b_i` represents declared random design components and `s_i` represents the structured spatial effect.
+
+```r
+# illustrative data object: pest_field
+# pest_design retains treatment fixed and block random
+if (requireNamespace("glmmTMB", quietly = TRUE)) {
+  # pest_exp <- afs_fit_spatial_glmm(
+  #   count ~ treatment,
+  #   pest_field,
+  #   pest_design,
+  #   family = "poisson",
+  #   spatial = "exp",
+  #   coordinates = c("x", "y"),
+  #   engine = "glmmTMB"
+  # )
+}
+```
+
+# 13. Supported spatial structures
+
+The 0.5.0 wrapper recognizes:
+
+- `exp`: exponential continuous-space structured covariance;
+- `gau`: Gaussian structured covariance;
+- `mat`: Matérn structured covariance;
+- `ar1`: ordered one-dimensional structured correlation;
+- `spde`: routed to the INLA SPDE workflow.
+
+These identifiers do not imply identical parameterizations across engines. Backend-native estimates remain accessible for audit.
+
+# 14. Why glmmTMB structures are Tier 2
+
+Structured covariance can be technically available before a package has completed all agronomic cross-validation scenarios. `agriFieldSpatial` therefore distinguishes implementation from validation tier.
+
+A Tier-2 route can be useful for research and sensitivity analysis, but a production conclusion should include:
+
+- backend/version;
+- exact family/link;
+- structured covariance identifier;
+- coordinate encoding;
+- random design effects;
+- convergence diagnostics;
+- residual simulation diagnostics where available;
+- sensitivity to alternative defensible structures.
+
+# 15. Count responses
+
+Counts can be overdispersed. A Poisson spatial model may fit poorly even if the spatial covariance is correct. A negative-binomial family can be scientifically preferable when variance exceeds the Poisson mean relationship.
+
+Do not interpret a spatial correlation estimate before checking the response distribution. Distributional misspecification can masquerade as spatial lack of fit.
+
+# 16. Binomial and proportion responses
+
+Disease incidence based on `diseased` out of `total` plants should retain the binomial denominator. Converting the proportion to a Gaussian percentage discards known sampling structure.
+
+A spatial binomial GLMM can model treatment and block while allowing residual field association on the latent link scale. The spatial component is not directly a percentage-point covariance.
+
+# 17. Zeros do not automatically imply zero inflation
+
+Pest counts or disease incidences can legitimately contain many zeros under Poisson, negative-binomial, or binomial models. A separate zero-generating process should only be added when scientifically defensible and diagnostically supported.
+
+Version 0.5.0 focuses on spatial covariance, not automatic distributional proliferation.
+
+# 18. AR1 for non-Gaussian responses
+
+When observations occur on a regular ordered lattice and the non-Gaussian process is naturally associated along one axis, the structured AR1 route through `glmmTMB` can be considered.
+
+The coordinate is represented as an explicit ordered factor with unit levels. Irregular distances should not be coerced into this model. For irregular geometry, continuous-space covariance is more defensible.
+
+# 19. SPDE for non-Gaussian responses
+
+`afs_fit_spatial_glmm(..., spatial = "spde", engine = "INLA")` delegates to the SPDE fitter with the requested family. This creates a latent Gaussian spatial field under a non-Gaussian observation model.
+
+The statistical meaning differs from fitting a Gaussian response and then kriging transformed residuals. The observation likelihood and spatial field are estimated jointly.
+
+# 20. Priors are part of the model
+
+A Bayesian/SPDE analysis is not reproducible if the report gives only the posterior field map. At minimum state:
+
+- range prior threshold and probability;
+- spatial sigma prior threshold and probability;
+- mesh construction settings;
+- fixed/random effects;
+- response family/link;
+- posterior/predictive diagnostics.
+
+The broader Bayesian workflow, including reusable `AfsBayesSpec`, prior sensitivity, MCMC alternatives, and harmonized posterior diagnostics, is reserved for 0.8.0. The 0.5.0 SPDE route is deliberately narrower.
+
+# 21. Three agronomic scenarios
+
+## 21.1 Irregular breeding field
+
+Plot centers are available in metres and the field boundary is not a complete rectangle. A Matérn SPDE field can model continuous distance without inventing missing lattice cells. Blocks and genotype remain explicit.
+
+## 21.2 Insect count field
+
+Counts show treatment effects, block variation, and local spatial aggregation. A negative-binomial spatial GLMM may be a defensible candidate if overdispersion is present. A Gaussian kriging correction applied before the count model would not preserve the observation likelihood.
+
+## 21.3 Disease incidence
+
+Each plot records diseased/total plants. A binomial spatial GLMM models sampling variation correctly while allowing latent spatial association. If disease observations are collected at irregular coordinates, a continuous-space route is preferable to arbitrary AR1 indexing.
+
+# 22. Residual diagnostics
+
+For `glmmTMB` fits, simulation-based diagnostics from optional `DHARMa` can be especially useful because raw Gaussian residual intuition does not transfer directly to discrete responses.
+
+Questions include:
+
+- Is dispersion compatible with the family?
+- Are zeros adequately reproduced?
+- Is spatial structure left in residual diagnostics?
+- Are individual plots influential?
+- Is the covariance parameter on or near a boundary?
+- Does an alternative plausible family change treatment inference?
+
+# 23. SPDE mesh sensitivity
+
+A single mesh should not be treated as immutable truth. A good validation exercise fits at least a modestly coarser and finer defensible mesh and checks whether substantive treatment/genotype conclusions and field-scale parameters are stable.
+
+Mesh sensitivity is different from choosing the mesh that yields the smallest information criterion. The objective is numerical adequacy of the spatial approximation.
+
+# 24. Spatial range versus plot dimensions
+
+A Matérn range is meaningful only on the coordinate scale. If `x` is metres and `y` is metres, range is interpretable in metres. If raw row/column indices are supplied as if they were metric coordinates despite unequal plot length and width, the distance geometry is distorted.
+
+Always report coordinate units and plot dimensions when available.
+
+# 25. Spatial GLMM versus two-stage correction
+
+A two-stage workflow might estimate a spatial surface and subtract it before fitting a GLM. This can understate uncertainty and remove treatment signal if treatment placement aligns spatially.
+
+The joint spatial GLMM estimates the response mean, random design effects, and spatial structure together. That is the primary reason this module exists.
+
+# 26. What 0.5.0 does not yet do automatically
+
+It does not yet:
+
+- compare all spatial paradigms on a harmonized scoreboard;
+- calculate cross-engine BLUE/BLUP/PEV/SED;
+- quantify formal precision gain;
+- bootstrap spatial parameter/model uncertainty;
+- run broad Bayesian prior-sensitivity workflows;
+- optimize future designs.
+
+These limitations are explicit so that an advanced backend does not create an illusion of a complete automated analysis.
+
+# 27. Capability preflight
+
+```r
+caps <- afs_capabilities(refresh = TRUE)
+caps[caps$feature %in% c("spde_matern", "spatial_glmm"), ]
+
+afs_doctor()
+```
+
+The preflight never installs INLA, compiled system libraries, or Python software. Environment modification remains a user-controlled deployment task.
+
+# 28. Reporting template
+
+| Domain | Report |
+|---|---|
+| Design | experimental unit, block/randomization, treatment/genotype role |
+| Response | family and link |
+| Coordinates | columns, units, duplicate policy |
+| Spatial model | SPDE/exp/gau/mat/ar1 |
+| Random effects | declared design factors |
+| SPDE | mesh rule, PC priors, posterior diagnostics |
+| glmmTMB | covariance structure, convergence, dispersion diagnostics |
+| Validation | Tier 2 status and sensitivity analyses |
+| Software | package/backend versions |
+
+# 29. Common mistakes
+
+**Using row/column indices as metres without plot dimensions.** This changes the metric geometry.
+
+**Adding spatial covariance before selecting the response family.** Count/binomial sampling matters.
+
+**Dropping blocks because the latent field is flexible.** Randomization remains part of the model.
+
+**Interpreting a mesh as a measured environmental surface.** It is a computational representation of a latent field.
+
+**Using an advanced backend without prior/diagnostic reporting.** Technical availability is not methodological validation.
+
+**Assuming every zero needs a zero-inflated model.** Zeros can arise naturally from the base family.
+
+# 30. Reproducibility checklist
+
+- [ ] Response family/link justified.
+- [ ] Design roles declared before spatial fitting.
+- [ ] Metric coordinates and units documented.
+- [ ] Duplicate locations addressed explicitly.
+- [ ] Random design factors retained.
+- [ ] SPDE mesh settings saved.
+- [ ] PC priors reported.
+- [ ] Tier-2 status acknowledged.
+- [ ] Backend/version recorded.
+- [ ] Convergence/dispersion/predictive diagnostics retained.
+- [ ] Mesh/covariance sensitivity considered.
+- [ ] No automatic cross-engine superiority claim made.
+
+# 31. Compact starter outline
+
+```r
+# Continuous-space Gaussian field
+if (requireNamespace("INLA", quietly = TRUE)) {
+  fit_spde <- afs_fit_spde(
+    yield ~ genotype,
+    field,
+    design,
+    coordinates = c("x", "y"),
+    prior_range = c(20, .05),
+    prior_sigma = c(5, .05),
+    family = "gaussian"
+  )
+  latent <- afs_spatial_trend(fit_spde, se = TRUE)
+}
+
+# Non-Gaussian spatial field, when appropriate data/family are available
+if (requireNamespace("glmmTMB", quietly = TRUE)) {
+  # fit_count <- afs_fit_spatial_glmm(
+  #   count ~ treatment,
+  #   pest_field, pest_design,
+  #   family = "nbinom2",
+  #   spatial = "exp",
+  #   coordinates = c("x", "y")
+  # )
+}
+```
+
+# Final perspective
+
+SPDE and spatial GLMMs extend field-trial analysis beyond regular Gaussian lattices, but their flexibility increases the burden of specification and validation. Version 0.5.0 treats them as explicit advanced routes: response distribution, randomization, geometry, priors, and covariance are all retained as separate scientific decisions. The package therefore uses these engines to broaden defensible analysis, not to hide complexity behind an automatic spatial switch.
+
+# Appendix A. Advanced implementation and interpretation notes
+
+## A.1 Matérn parameters are scale dependent
+
+The practical interpretation of a Matérn range depends on coordinate units. Rescaling metres to centimetres rescales the range numerically while leaving the physical process unchanged. Therefore model records must retain coordinate units, not just parameter values. Cross-trial comparison of ranges is meaningful only after harmonizing scale and parameterization.
+
+## A.2 SPDE approximation and mesh nodes
+
+The latent field is represented over mesh nodes and projected to observations. Mesh nodes are computational support points; they are not extra experimental plots. The wrapper therefore labels extracted SPDE spatial summaries as mesh-node quantities. This prevents a downstream table from accidentally counting mesh nodes as observations.
+
+## A.3 Mesh boundary
+
+A mesh should generally extend beyond the observation cloud sufficiently to avoid forcing the field to terminate at the last plot. The exact construction is a modelling choice. The 0.5.0 adapter exposes `max.edge` and `cutoff` through controls and retains the resulting mesh. Advanced users can supply a prebuilt mesh when field boundaries or barriers demand a custom design.
+
+## A.4 PC prior interpretation
+
+Penalized-complexity priors shrink toward a simpler base model according to interpretable probability statements. The range and sigma thresholds should be chosen in relation to field extent, plot spacing, and plausible residual variation. A default prior is a reproducible starting policy, not evidence that the prior is agronomically calibrated for every crop.
+
+## A.5 Prior sensitivity
+
+For a primary Bayesian/SPDE result, refit at least scientifically plausible alternative prior settings when posterior range or spatial variance is weakly identified. Large changes in treatment/genotype conclusions indicate prior sensitivity that should be reported. The broader automated sensitivity framework is postponed to the Bayesian release rather than hidden here.
+
+## A.6 Random design effects in INLA
+
+Random roles declared in `AfsDesign` are coded as separate iid latent effects in the SPDE formula. This keeps block or random genotype variation conceptually separate from the continuous spatial field. A role cannot simultaneously appear as a fixed formula term and an iid random role. The package checks this conflict before fitting.
+
+## A.7 Fixed-effect coding in the stack
+
+The wrapper constructs the fixed-effect model matrix explicitly and includes those columns in the INLA stack. This makes the actual design matrix auditable. Formula contrasts and factor levels therefore matter. Analyses intended for publication should preserve factor levels and report any reference coding used for direct coefficient interpretation.
+
+## A.8 Family naming across engines
+
+The same conceptual response family may use different constructor names or parameterizations across `glmmTMB` and INLA. `agriFieldSpatial` does not claim that passing a similar string guarantees identical likelihoods. Cross-engine validation must confirm family, link, dispersion parameterization, zero-inflation status, and covariance definition.
+
+## A.9 Spatial exponential, Gaussian, and Matérn structures
+
+These continuous-space covariance structures differ in smoothness and distance decay. A Gaussian covariance produces very smooth local behavior, exponential covariance is rougher, and Matérn allows a broader smoothness family. Selection should be tied to residual evidence and predictive/inferential performance, not visual preference for a particular field map.
+
+## A.10 Non-Gaussian residuals
+
+Pearson or response residuals from a GLMM do not have the same distributional interpretation as Gaussian residuals. Simulation-based diagnostics can test whether the fitted model reproduces dispersion, zero counts, tail behavior, and other features. Mapping one residual type alone should not be used to claim adequate distributional fit.
+
+## A.11 Overdispersion and spatial structure can coexist
+
+A count field can be both overdispersed and spatially associated. Adding a spatial covariance to a Poisson model does not guarantee that extra-Poisson variation is handled correctly. Conversely, switching to negative binomial does not guarantee spatial independence. Distribution and dependence should be diagnosed separately and then jointly.
+
+## A.12 Binomial denominator integrity
+
+For disease incidence, retain `successes` and `failures` or an equivalent binomial denominator. A plot with 1 infected plant out of 2 and a plot with 50 out of 100 both have 50% incidence but different sampling information. Gaussian analysis of the proportion erases that difference.
+
+## A.13 Spatial confounding in latent fields
+
+A flexible latent field can correlate with fixed treatment columns. This is especially problematic when treatment allocation is spatially clustered. The package retains design terms and warns about confounding, but statistical separation still depends on the actual randomization. No latent-field method can create treatment overlap that was absent from the experiment.
+
+## A.14 Prediction versus inference
+
+An SPDE field can provide good spatial prediction while treatment inference remains unstable, or vice versa. Prediction metrics alone should not determine the primary agronomic model when treatment/genotype effects are the scientific goal. The 0.6.0 portfolio will distinguish inferential and predictive scoreboards rather than collapse them.
+
+## A.15 Example: pest-count hotspot
+
+Imagine replicated insecticide treatments across a field with an unmeasured edge-source infestation. Counts are overdispersed and spatially clustered. A negative-binomial spatial model can represent treatment effects, block variation, overdispersion, and continuous-space covariance jointly. The fitted spatial field describes residual aggregation after those terms; it does not prove the edge source without independent entomological evidence.
+
+## A.16 Example: emergence proportion
+
+Each plot has emerged seedlings out of planted seeds. A binomial spatial GLMM retains denominators while modelling field heterogeneity. If neighbouring plots share soil crusting, a spatial covariance on the latent link scale can be plausible. Report treatment effects on an interpretable response scale after fitting rather than interpreting the latent covariance as percentage-point variation.
+
+## A.17 Example: irregular perennial trial
+
+Tree positions may be irregular because of terrain or missing trees. Continuous coordinates are more natural than forcing a rectangular lattice. An SPDE model can incorporate metric distance and a custom mesh. Random blocks or family effects should remain explicit. Duplicate coordinates require a replicate model; they are not jittered automatically.
+
+## A.18 WAIC and DIC are not universal selectors
+
+INLA may return WAIC/DIC, but these criteria should not be compared directly with REML objectives or an AIC from a model fitted under a different likelihood/estimand without checking compatibility. They are retained for within-framework evidence and later structured comparison, not converted automatically into a universal rank in 0.5.0.
+
+## A.19 Posterior field uncertainty
+
+A posterior mean field is only one summary. Spatial standard deviations and credible intervals can widen near boundaries or weakly observed regions. Maps of uncertainty can be scientifically more important than subtle differences in the posterior mean. The wrapper retains mesh-node standard deviation and quantiles when returned by INLA.
+
+## A.20 Large data
+
+SPDE is attractive partly because sparse representations can scale more effectively than dense Gaussian-process covariance. However, mesh size, response family, random effects, and posterior calculations still determine computational burden. `agriFieldSpatial` never chooses a huge mesh silently to maximize apparent spatial detail.
+
+## A.21 Backend failures
+
+Backend-native error messages are retained in diagnostics, but predictable scientific violations should be caught first through stable `AFS_*` conditions. Examples include invalid coordinates, duplicate SPDE locations, invalid prior probability pairs, unsupported family/spatial combinations, and missing optional packages. This makes workflows easier to teach and test.
+
+## A.22 Local validation requirement
+
+The source snapshot can verify syntax structure, routing logic, and independent covariance mathematics, but actual INLA and `glmmTMB` model fits require local R validation. Release validation should use pinned/frozen teaching fixtures, document backend versions, inspect convergence, and compare expected fitted summaries. Tier-2 status remains visible until these cross-engine and scenario tests are complete.
+
+## A.23 Manuscript reporting for SPDE
+
+A methods section should identify the observation family/link, fixed effects, random design effects, metric coordinates, mesh construction, Matérn/SPDE formulation, PC priors, inference engine/version, and diagnostics. A spatial figure caption should state whether values are posterior latent-field means or response-scale predictions.
+
+## A.24 Manuscript reporting for spatial GLMM
+
+Report the response distribution, link, structured covariance family, coordinate encoding, grouping, randomization terms, dispersion/zero-inflation structure if present, estimation engine/version, and diagnostic method. Do not describe the covariance as “correcting the data”; describe it as part of the fitted model.
+
+## A.25 Why these routes remain advanced
+
+SPDE and structured spatial GLMMs combine more modelling choices than Gaussian row/column or native AR1×AR1. Each extra choice can be scientifically useful, but each also creates a new validation responsibility. The Tier-2 label is therefore informative rather than discouraging: it tells users that these models are available for appropriate research workflows while demanding explicit diagnostics and local backend verification.
+
+## A.26 Final audit questions
+
+Before using an advanced spatial model as the primary analysis, confirm that the response family is appropriate, coordinates have physical meaning, randomization is retained, covariance/mesh assumptions are documented, priors or structured-covariance parameters are interpretable, convergence and predictive diagnostics are acceptable, sensitivity analyses do not overturn the scientific conclusion, and no simpler defensible model answers the question equally well.
+
+## A.27 Function contract summary
+
+`afs_fit_spde()` requires an explicit fixed formula, canonical data, design, two metric coordinates, optional mesh, PC-prior pairs, observation family, and INLA backend. The output retains the exact mesh and stack. `afs_fit_spatial_glmm()` requires the observation family before the spatial structure so that distributional assumptions are never an afterthought.
+
+## A.28 Coordinate transformation audit
+
+If coordinates are projected, centered, or rescaled before fitting, preserve both original and analysis coordinates or document the deterministic transformation. A fitted range on transformed coordinates is otherwise difficult to interpret. Never transform coordinates solely to obtain a more favorable covariance estimate.
+
+## A.29 Tier-2 sensitivity table
+
+For an advanced primary analysis, create a table with family/link, spatial structure, coordinate scale, random design effects, mesh/covariance settings, convergence, key posterior or likelihood diagnostics, residual checks, and substantive treatment/genotype estimates. The table should distinguish models used for sensitivity from the predeclared primary candidate.
+
+## A.30 Transition to later Bayesian workflows
+
+Version 0.8.0 will add reusable Bayesian specifications, broader posterior diagnostics, prior sensitivity, MCMC and NNGP expert routes. The 0.5.0 INLA adapter should therefore be viewed as a focused SPDE capability rather than the complete Bayesian interface. This boundary keeps the current release scientifically honest while allowing advanced continuous-space analyses now.
+
+## A.31 Decision statement template
+
+For an SPDE analysis, state that a continuous-space Matérn latent field was fitted jointly with the declared experimental design, report coordinate units, mesh construction and PC priors, and identify the observation family and INLA version. For a spatial GLMM, report family/link and structured covariance separately. In both cases, describe these as Tier-2 advanced routes and document sensitivity and diagnostics rather than presenting backend availability as evidence of model adequacy.
+
+**Release note.** All numerical conclusions from optional backends remain subject to the local validation protocol shipped with the package. Static construction in the assembly environment does not substitute for fitting the frozen examples under R and recording backend versions, warnings, and reproducibility information.
+
+## Release 0.7.0 continuity note
+
+The analytical object created in this module can now be carried into the 0.7.0 influence and uncertainty layer without changing its original scientific meaning. Influence diagnostics operate on preserved plot identities and residual definitions, while dependence-aware bootstrap routines reuse the frozen model recipe rather than silently rebuilding a different model. This continuity is important for reproducibility: the design, estimand, covariance assumptions, and backend used here remain visible when sensitivity or resampling is performed later. Failed refits are retained as evidence about model stability, and no observation is removed automatically.

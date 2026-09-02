@@ -1,0 +1,76 @@
+Package: agriFieldSpatial
+Type: Package
+Title: Design-Aware Spatial Workflows for Agricultural Field Experiments
+Version: 1.0.0
+Authors@R: c(
+    person("Walter", "Esfrain Pereira", role = c("aut", "cre", "cph"),
+           email = "walterufpb@yahoo.com.br",
+           comment = c(ORCID = "0000-0003-1085-0191")),
+    person("Magali Haidee", "Pereira Martinez", role = "aut",
+           comment = c(ORCID = "0009-0009-5419-959X"))
+  )
+Description: Provides a design-aware, R-first framework for spatial analysis of
+    agricultural field experiments, integrating field-layout semantics,
+    non-spatial baselines, residual spatial diagnostics, extensive variography,
+    kriging, row-column and AR1-by-AR1 structures, two-dimensional P-splines,
+    geostatistical and Bayesian spatial models, BLUE/BLUP and precision
+    estimands, dependence-aware bootstrap, simulation-based operating
+    characteristics, power analysis, and future-design evaluation. Version
+    1.0.0 is the Consolidated Scientific Release: it freezes the 75-function
+    analytical API and eight S7 specification classes, consolidates ten frozen
+    simulated teaching and validation data sets, and provides auditable
+    validation ledgers and release metadata. Automatic installation of optional
+    R or Python backends is never performed; specialized engines remain
+    capability-gated and optional.
+License: MIT + file LICENSE
+Encoding: UTF-8
+Roxygen: list(markdown = TRUE)
+RoxygenNote: 7.3.3
+Depends: R (>= 4.3.0)
+Imports:
+    S7 (>= 0.2.2),
+    cli,
+    digest,
+    ggplot2,
+    Matrix,
+    rlang,
+    stats,
+    tibble,
+    utils,
+    vctrs
+Suggests:
+    boot,
+    emmeans,
+    desplot,
+    DHARMa,
+    FielDHub,
+    flextable,
+    FieldSimR,
+    future,
+    future.apply,
+    geoR,
+    georob,
+    gstat,
+    glmmTMB,
+    knitr,
+    INLA,
+    lme4,
+    mgcv,
+    nlme,
+    reticulate,
+    rmarkdown,
+    sf,
+    SpATS,
+    sommer,
+    spBayes,
+    spNNGP,
+    spdep,
+    statgenSTA,
+    terra,
+    testthat (>= 3.0.0)
+VignetteBuilder: knitr
+Config/testthat/edition: 3
+LazyData: false
+Additional_repositories: https://inla.r-inla-download.org/R/stable
+URL: https://github.com/wep69/agriFieldSpatial, https://wep69.github.io/agriFieldSpatial
+BugReports: https://github.com/wep69/agriFieldSpatial/issues

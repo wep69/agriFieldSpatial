@@ -1,0 +1,819 @@
+---
+title: "agriFieldSpatial 0.3.0: Extensive Variography, Anisotropy, and Model Selection"
+author: "agriFieldSpatial development team"
+output: rmarkdown::html_vignette
+vignette: >
+  %\VignetteIndexEntry{agriFieldSpatial 0.3.0: Extensive Variography, Anisotropy, and Model Selection}
+  %\VignetteEngine{knitr::rmarkdown}
+  %\VignetteEncoding{UTF-8}
+bibliography: references.bib
+---
+
+# 1. Why this vignette exists
+
+A field-trial variogram is easy to draw and easy to misuse. The difficult part is deciding **what variable should be variogrammed, which distances and directions are informative, which theoretical families are mathematically admissible for the intended downstream task, whether anisotropy is supported, and whether one fitted family is meaningfully better than another**.
+
+Version 0.3.0 of `agriFieldSpatial` turns those decisions into explicit objects. It does not treat variography as a decorative curve-fitting step between a field map and kriging.
+
+The central workflow remains design-aware:
+
+**field layout -> experimental design -> non-spatial baseline -> residual diagnosis -> empirical variography -> directional/anisotropy assessment -> admissible theoretical families -> fit diagnostics -> multi-criterion ranking.**
+
+Public kriging is intentionally not part of this release. Prediction, block kriging, regression kriging, and cokriging are introduced in 0.4.0. The 0.3.0 functions can inspect covariance behavior and perform an internal residual-Gaussian-process leave-one-out diagnostic for model checking, but that internal calculation is not presented as the public kriging API.
+
+The examples use deterministic simulated teaching datasets distributed with the package. They are not field evidence.
+
+# 2. Learning objectives
+
+After working through this vignette, the reader should be able to:
+
+1. explain why a design-adjusted residual variogram is usually preferable to a raw-yield variogram for deciding whether residual field structure remains;
+2. distinguish Matheron, Cressie-Hawkins, and modulus-scale empirical estimators;
+3. choose lag cutoff and width while inspecting pair support rather than accepting arbitrary defaults;
+4. inspect a variogram cloud without turning a visualization subsample into inferential data;
+5. calculate directional variograms and recognize weak directional support;
+6. distinguish an available variogram family from a covariance model admissible for kriging or simulation;
+7. generate conservative or expert candidate sets through `AfsVariogramSpec` objects;
+8. fit theoretical families with WLS, OLS, ML, or REML while keeping these criteria on their proper scales;
+9. represent multi-scale heterogeneity through explicit nested specifications;
+10. assess geometric anisotropy while retaining isotropy as a candidate;
+11. rank fitted families through Pareto, CV-first, likelihood-first, or explicitly weighted rules;
+12. document model-selection uncertainty rather than presenting a small numerical difference as certainty.
+
+# 3. The 0.3.0 module in one map
+
+| Block | Function | Scientific role | Main output |
+|---:|---|---|---|
+| 19 | `afs_variogram()` | empirical semivariance by lag | S3 `afs_variogram` |
+| 20 | `afs_variogram_directional()` | directional pair/lag structure | directional `afs_variogram` |
+| 21 | `afs_variogram_cloud()` | pair-level reconnaissance | cloud `afs_variogram` |
+| 22 | `afs_variogram_candidates()` | admissible family registry | list of `AfsVariogramSpec` |
+| 23 | `afs_variogram_fit()` | theoretical family fitting | `afs_vgm_fit` / fit list |
+| 24 | `afs_variogram_nested()` | explicit multi-scale specification | `AfsVariogramSpec` |
+| 25 | `afs_anisotropy()` | geometric anisotropy assessment | `afs_anisotropy` + spec |
+| 26 | `afs_variogram_rank()` | auditable multi-criterion selection | `afs_vgm_rank` |
+
+The functions are intentionally separate. A directional empirical curve does not automatically create an anisotropic covariance model. A family that fits empirical bins does not automatically become a kriging candidate. A fitted model does not automatically become the winner.
+
+# Part I. Build the correct spatial target
+
+## 4. Start with the field and the design
+
+```{r setup-field, eval=FALSE}
+library(agriFieldSpatial)
+
+data(afs_wheat_grid)
+wheat <- afs_data(afs_wheat_grid, "yield", "plot_id", row="row", col="col", block="block", genotype="genotype")
+
+design <- afs_design(
+  wheat,
+  type = "rcbd",
+  block = "block",
+  genotype = "genotype",
+  fixed = "genotype"
+)
+
+afs_validate(wheat, design)
+```
+
+The field object stores row-column geometry and stable plot identifiers. The design object stores the experimental semantics. Neither is optional context for the later variogram.
+
+## 5. Fit the design-aware baseline first
+
+```{r baseline, eval=FALSE}
+m0 <- afs_fit_classical(
+  yield ~ block + genotype,
+  data = wheat,
+  design = design
+)
+
+m0
+```
+
+The residuals from this model answer a different question from raw yield. Raw yield contains genotype and block structure by construction. Residuals ask what remains after the declared non-spatial experimental structure is represented.
+
+The package therefore treats the residual target as the preferred basis for formal model-selection variography.
+
+## 6. Raw variography is permitted, but labelled
+
+```{r raw-vgm, eval=FALSE}
+v_raw <- afs_variogram(
+  wheat,
+  variable = "yield",
+  estimator = "matheron",
+  n_lags = 10
+)
+```
+
+This call is useful for reconnaissance. It also triggers a stable warning and records `adjusted = FALSE`. The warning is not an accusation that the analysis is invalid. It is a reminder that treatment allocation, block effects, or other mean structure may contribute to the spatial pattern.
+
+A reviewer should therefore be able to tell from the object whether the plotted variogram was calculated from raw yield or from a design-adjusted residual. That distinction should also be stated in a manuscript.
+
+# Part II. Empirical variography
+
+## 7. The default residual variogram
+
+```{r residual-vgm, eval=FALSE}
+v <- afs_variogram(
+  m0,
+  estimator = "matheron",
+  n_lags = 10
+)
+
+v
+v$empirical
+```
+
+The empirical table contains the lag identifier, mean pair distance, lower and upper lag boundaries, number of pairs, semivariance, and direction when relevant.
+
+The object also retains the complete pair table. This means that unusual bins can be traced back to individual plots rather than treated as anonymous points on a curve.
+
+## 8. Lag definitions are part of the analysis
+
+When neither `width` nor `n_lags` is supplied, the package chooses a conservative number of bins from the number of observed plots and limits the default cutoff to half the maximum observed pair distance.
+
+These rules are starting points, not physical laws.
+
+A defensible analysis inspects:
+
+- the physical size of the field;
+- minimum and maximum plot separation;
+- how many pairs support each lag;
+- whether very long distances describe the same spatial process;
+- whether missing plots create irregular support;
+- whether row and column spacing represent equal physical distances;
+- whether metric `x/y` coordinates are preferable to row-column indices.
+
+For example:
+
+```{r explicit-lags, eval=FALSE}
+v2 <- afs_variogram(
+  m0,
+  cutoff = 12,
+  width = 1.5,
+  estimator = "matheron"
+)
+
+v2$empirical[, c("distance", "np", "gamma")]
+```
+
+A smooth-looking curve supported by very few pairs per bin should not be interpreted as precise simply because the plotting function connected its points.
+
+## 9. Matheron versus resistant empirical estimators
+
+The classical Matheron estimator is based on squared increments. It is efficient under standard Gaussian assumptions but can be strongly affected by extreme pair differences.
+
+```{r cressie, eval=FALSE}
+v_cressie <- afs_variogram(
+  m0,
+  estimator = "cressie",
+  cutoff = v$cutoff,
+  width = v$width
+)
+```
+
+The Cressie-Hawkins estimator downweights the influence of extreme increments through a fourth-power transformation of mean square-root absolute differences. It can be useful when one or several harvest anomalies create unusually large pair differences.
+
+The package also provides a modulus-scale estimator for sensitivity inspection:
+
+```{r modulus, eval=FALSE}
+v_mod <- afs_variogram(
+  m0,
+  estimator = "modulus",
+  cutoff = v$cutoff,
+  width = v$width
+)
+```
+
+Changing the estimator is not an automatic outlier correction. If conclusions change substantially, inspect the pair cloud and data provenance.
+
+# Part III. Pair-level reconnaissance
+
+## 10. Inspect the variogram cloud
+
+```{r cloud, eval=FALSE}
+cloud <- afs_variogram_cloud(
+  m0,
+  cutoff = 10
+)
+
+head(cloud$empirical)
+```
+
+Each row retains:
+
+- the first and second plot identifiers;
+- horizontal and vertical coordinate differences;
+- Euclidean pair distance;
+- axial direction;
+- response or residual difference;
+- pair semivariance.
+
+This is particularly useful when one empirical lag is unexpectedly high. The analyst can identify which plot pairs generated that bin and return to the field records.
+
+## 11. Visualization subsampling is not fitting data
+
+Large fields can generate hundreds of thousands or millions of pairs. For visualization, a deterministic subset may be adequate:
+
+```{r cloud-sample, eval=FALSE}
+cloud_small <- afs_variogram_cloud(
+  m0,
+  max_pairs = 5000,
+  sample_pairs = TRUE,
+  seed = 260831
+)
+```
+
+The returned object records the seed and sets `formal_fit_allowed = FALSE`. Passing that object to `afs_variogram_fit()` is blocked.
+
+This guard prevents a convenient plot-thinning operation from silently becoming an inferential sampling scheme.
+
+# Part IV. Directional structure
+
+## 12. Compute common directional variograms
+
+```{r directional, eval=FALSE}
+vd <- afs_variogram_directional(
+  m0,
+  alpha = c(0, 45, 90, 135),
+  tol.hor = 22.5
+)
+
+vd$direction_support
+vd$empirical
+```
+
+Angles are axial, so 0 degrees and 180 degrees describe the same spatial direction. The output retains pair support for every requested direction.
+
+If one direction has inadequate support, it is reported as such. The package does not silently broaden the direction or pool it with another azimuth to produce a prettier curve.
+
+## 13. Interpret direction in field coordinates
+
+Direction is scientifically meaningful only if the coordinate system is meaningful.
+
+With row-column coordinates, the analyst should know how rows and columns were oriented in the actual field. With metric coordinates, the interpretation should use the stored coordinate reference and field orientation.
+
+Potential causes of anisotropic structure include:
+
+- cultivation rows;
+- irrigation furrows or channels;
+- slope and drainage;
+- wheel tracks;
+- fertilizer or spray application direction;
+- soil-forming gradients;
+- plot geometry itself.
+
+A directional difference should therefore be interpreted together with the field map and management history.
+
+# Part V. Candidate theoretical families
+
+## 14. Ask what the model will be used for
+
+```{r candidates-fit, eval=FALSE}
+cand <- afs_variogram_candidates(
+  v,
+  target = "fit",
+  families = "recommended"
+)
+
+names(cand)
+```
+
+The conservative automatic set is limited to common covariance-valid families such as exponential, spherical, Gaussian, Matérn, and stable structures.
+
+Expert families can be inspected explicitly:
+
+```{r candidates-expert, eval=FALSE}
+expert <- afs_variogram_candidates(
+  v,
+  target = "fit",
+  families = "all",
+  tier_max = 3,
+  include_expert = TRUE
+)
+```
+
+The registry includes a broader set because research questions sometimes require periodic, hole-effect, Cauchy-type, or other structures. Their presence in the registry does not mean they are recommended automatically.
+
+## 15. Fit admissibility differs from kriging admissibility
+
+Consider a power variogram. It can be useful as an intrinsic variogram representation, but it is not treated as an ordinary bounded covariance model for the later prediction layer.
+
+```{r candidate-filter, eval=FALSE}
+afs_variogram_candidates(
+  v,
+  target = "kriging",
+  families = c("exponential", "matern", "power"),
+  tier_max = 3,
+  include_expert = TRUE
+)
+```
+
+The target-aware registry removes candidates that are not validated for the stated operation.
+
+This is a central design decision in `agriFieldSpatial`: **backend availability does not define scientific admissibility**.
+
+# Part VI. Fit theoretical models
+
+## 16. WLS fitting
+
+```{r fit-wls, eval=FALSE}
+fits_wls <- afs_variogram_fit(
+  v,
+  candidates = afs_variogram_candidates(
+    v,
+    families = c(
+      "exponential",
+      "spherical",
+      "gaussian",
+      "matern",
+      "stable"
+    )
+  ),
+  method = "wls"
+)
+```
+
+WLS gives more influence to lag bins according to their support and observed semivariance. It is useful for fitting an empirical variogram, but its objective is not a likelihood and must not be interpreted as AIC.
+
+Every candidate remains in the output. If a family fails to converge, the object contains `status = "failed"` or `status = "unstable"` together with the underlying diagnostic message.
+
+## 17. OLS, ML, and REML answer different fitting questions
+
+```{r fit-methods, eval=FALSE}
+f_ols <- afs_variogram_fit(
+  v,
+  family = "matern",
+  method = "ols"
+)
+
+f_ml <- afs_variogram_fit(
+  v,
+  family = "matern",
+  method = "ml"
+)
+
+f_reml <- afs_variogram_fit(
+  v,
+  family = "matern",
+  method = "reml"
+)
+```
+
+The native ML/REML route constructs a Gaussian covariance matrix for the residual target and estimates covariance parameters through likelihood optimization. The optional `geoR` route can be requested for compatible families when installed [@RibeiroDiggle2001].
+
+The package does not compare a WLS objective with a REML AIC. The ranking layer checks whether likelihood values were generated from the same data and the same estimation method before using them as comparable criteria.
+
+## 18. Optional `gstat` and `geoR` adapters
+
+`gstat` remains a primary reference implementation for empirical variograms, theoretical structures, and later kriging workflows [@Pebesma2004]. Version 0.3.0 can route WLS/OLS and nested fitting to `gstat` when requested.
+
+```{r gstat-route, eval=FALSE}
+if (requireNamespace("gstat", quietly = TRUE)) {
+  f_gstat <- afs_variogram_fit(
+    v,
+    family = "spherical",
+    method = "wls",
+    backend = "gstat"
+  )
+}
+```
+
+Likelihood fits can be routed to `geoR`:
+
+```{r geor-route, eval=FALSE}
+if (requireNamespace("geoR", quietly = TRUE)) {
+  f_geor <- afs_variogram_fit(
+    v,
+    family = "matern",
+    method = "reml",
+    backend = "geoR"
+  )
+}
+```
+
+Cross-backend equality should not be judged only by raw range parameters because packages can use different parameterizations. Later validation emphasizes covariance or prediction equivalence after parameter conversion.
+
+# Part VII. Nested spatial scales
+
+## 19. Build nested structures explicitly
+
+A field can contain more than one spatial scale. A short-range pattern may reflect wheel traffic or local soil patches while a longer-range component represents fertility or topography.
+
+```{r nested, eval=FALSE}
+nested <- afs_variogram_nested(
+  components = c(
+    "exponential",
+    "spherical"
+  ),
+  nugget = TRUE,
+  backend = "gstat"
+)
+```
+
+The nested specification retains component names, nugget policy, constraints, backend, validation tier, and downstream admissibility.
+
+A nested model should not be added simply because it lowers empirical SSE. It adds parameters and can become weakly identified when the observed field does not contain enough distance information to distinguish the spatial scales.
+
+# Part VIII. Geometric anisotropy
+
+## 20. Directional screening
+
+```{r anis-directional, eval=FALSE}
+an_dir <- afs_anisotropy(
+  vd,
+  method = "directional"
+)
+
+an_dir
+```
+
+The directional method calculates practical range proxies for each supported direction. The major-direction estimate corresponds to the direction with the longest apparent correlation scale. The ratio compares the largest and smallest supported range proxies.
+
+A small range ratio is interpreted conservatively. The 0.3.0 directional screen retains isotropy when the estimated ratio is below the declared internal screening threshold. This is a screening rule, not a formal anisotropy hypothesis test.
+
+## 21. Likelihood comparison
+
+For a more formal comparison, explicit rotated/scaled covariance candidates can be evaluated:
+
+```{r anis-likelihood, eval=FALSE}
+an_ml <- afs_anisotropy(
+  v,
+  method = "likelihood",
+  angles = seq(0, 150, 30),
+  ratios = c(1, 1.5, 2, 3),
+  model = "exponential"
+)
+```
+
+The isotropic candidate has ratio 1 and no identifiable orientation. It is retained once in the grid. If its AICc is within two units of the best anisotropic candidate, the procedure retains isotropy rather than selecting additional geometric complexity.
+
+## 22. Internal residual-GP CV comparison
+
+```{r anis-cv, eval=FALSE}
+an_cv <- afs_anisotropy(
+  v,
+  method = "cv",
+  angles = c(0, 45, 90, 135),
+  ratios = c(1, 1.5, 2),
+  model = "matern"
+)
+```
+
+The CV route uses the same residual covariance machinery for leave-one-out checking. If the isotropic RMSE is within 2% of the best anisotropic RMSE, isotropy is retained.
+
+This is deliberately conservative because anisotropy can be visually attractive while being weakly identified.
+
+# Part IX. Multi-criterion model ranking
+
+## 23. Default Pareto ranking
+
+```{r rank-default, eval=FALSE}
+rank <- afs_variogram_rank(
+  fits_wls,
+  selection = "pareto"
+)
+
+rank$table
+rank$selected
+rank$pareto
+```
+
+The default procedure first removes failed or non-converged candidates. It then determines which requested criteria are actually comparable and available.
+
+Potential evidence includes:
+
+- convergence;
+- residual-GP CV RMSE;
+- CV MAE;
+- prediction bias;
+- standardized prediction-error dispersion;
+- nominal interval coverage;
+- AICc and BIC for comparable likelihood fits;
+- residual spatial diagnostics when implemented;
+- bootstrap stability when the later bootstrap layer is available;
+- model complexity.
+
+In 0.3.0, bootstrap stability and some later residual-spatial criteria can legitimately remain `NA`. Missing evidence is not converted into the worst rank.
+
+## 24. CV-first ranking
+
+```{r rank-cv, eval=FALSE}
+rank_cv <- afs_variogram_rank(
+  fits_wls,
+  selection = "cv_first",
+  tolerance = list(cv_rmse = 0.02)
+)
+```
+
+Candidates within 2% of the best CV RMSE remain eligible before parsimony is used as a tie-breaker. This avoids declaring a more complex model superior because its RMSE differs only in the third decimal place.
+
+## 25. Likelihood-first ranking
+
+Likelihood-first ranking is allowed only when likelihoods are genuinely comparable:
+
+```{r rank-like, eval=FALSE}
+fits_reml <- afs_variogram_fit(
+  v,
+  candidates = afs_variogram_candidates(
+    v,
+    families = c("exponential", "gaussian", "matern")
+  ),
+  method = "reml"
+)
+
+rank_reml <- afs_variogram_rank(
+  fits_reml,
+  selection = "likelihood_first",
+  tolerance = list(aicc = 2)
+)
+```
+
+The default AICc equivalence window is two units. Within that set, CV and complexity can break ties.
+
+## 26. Weighted ranking requires user responsibility
+
+```{r rank-weighted, eval=FALSE}
+rank_weighted <- afs_variogram_rank(
+  fits_wls,
+  selection = "weighted",
+  weights = c(
+    cv_rmse = 0.70,
+    complexity = 0.30
+  )
+)
+```
+
+There is no package-defined hidden weighting scheme. The weights are part of the scientific decision and therefore must be declared by the analyst and preserved in the routing log.
+
+# Part X. An integrated 0.3.0 workflow
+
+## 27. Wheat breeding example
+
+```{r integrated-030, eval=FALSE}
+data(afs_wheat_grid)
+wheat <- afs_data(afs_wheat_grid, "yield", "plot_id", row="row", col="col", block="block", genotype="genotype")
+
+des <- afs_design(
+  wheat,
+  "rcbd",
+  block = "block",
+  genotype = "genotype",
+  fixed = "genotype"
+)
+
+afs_validate(wheat, des)
+
+m0 <- afs_fit_classical(
+  yield ~ block + genotype,
+  wheat,
+  des
+)
+
+signal <- afs_spatial_signal(
+  m0,
+  permutations = 999,
+  seed = 260831
+)
+
+v <- afs_variogram(
+  m0,
+  estimator = "matheron",
+  n_lags = 10
+)
+
+vd <- afs_variogram_directional(
+  m0,
+  alpha = c(0,45,90,135)
+)
+
+anis <- afs_anisotropy(
+  vd,
+  method = "directional"
+)
+
+cand <- afs_variogram_candidates(
+  v,
+  target = "fit",
+  families = c(
+    "exponential",
+    "spherical",
+    "gaussian",
+    "matern",
+    "stable"
+  )
+)
+
+fits <- afs_variogram_fit(
+  v,
+  candidates = cand,
+  method = "wls"
+)
+
+ranking <- afs_variogram_rank(fits)
+ranking
+```
+
+The final object does not yet correct genotype means. It answers a narrower but essential question: **which covariance descriptions remain defensible enough to carry into the prediction/model-comparison stage?**
+
+That boundary is important. The package does not subtract a fitted surface from yield merely because one variogram family ranked first.
+
+# Part XI. Common mistakes
+
+## 28. Variogram raw yield and immediately choose Matérn
+
+Problem: treatment and block structure may be embedded in the spatial pattern.
+
+Preferred sequence:
+
+```{r mistake-raw, eval=FALSE}
+m0 <- afs_fit_baseline(wheat, des)
+v <- afs_variogram(m0)
+```
+
+## 29. Use many lag bins with almost no pair support
+
+Problem: a detailed curve can create an illusion of information.
+
+Check `np` for every lag and compare reasonable lag definitions.
+
+## 30. Treat Cressie as automatic outlier removal
+
+Problem: a resistant estimator changes the influence of pair increments but does not establish that any observation is erroneous.
+
+Inspect the cloud and field records.
+
+## 31. Infer anisotropy from one directional curve
+
+Problem: different directions may have different pair support or field extent.
+
+Inspect `direction_support`, compare multiple directions, and retain isotropy as a candidate.
+
+## 32. Select the model with minimum weighted SSE
+
+Problem: empirical fit alone can reward flexibility and does not evaluate predictive behavior or parameter stability.
+
+Use `afs_variogram_rank()` with comparable available criteria.
+
+## 33. Compare WLS SSE with REML AIC
+
+Problem: these quantities do not share one statistical scale.
+
+The package blocks their use as a common information-criterion leaderboard.
+
+## 34. Treat every family as a kriging covariance
+
+Problem: some variogram forms are intrinsic or unbounded and should not automatically define a covariance matrix for prediction.
+
+Use `afs_variogram_candidates(target = "kriging")` before the 0.4.0 prediction workflow.
+
+## 35. Fit a nested model because the single model is imperfect
+
+Problem: multiple spatial scales require data support and scientific interpretation.
+
+Use nested structures only when short- and long-range processes are plausible and estimable.
+
+# Part XII. Reporting checklist
+
+A manuscript or technical report using the 0.3.0 module should document:
+
+- [ ] the experimental design and unit;
+- [ ] whether the variogram target was raw or design-adjusted;
+- [ ] coordinate system and units;
+- [ ] empirical estimator;
+- [ ] cutoff, lag width, and pair support;
+- [ ] directional angles and tolerance, when used;
+- [ ] candidate family set and why it was chosen;
+- [ ] whether families were screened for prediction/covariance admissibility;
+- [ ] fitting method: WLS, OLS, ML, or REML;
+- [ ] backend and package version when optional engines were used;
+- [ ] nugget, partial sill, range, and shape parameterization;
+- [ ] anisotropy angle and ratio when retained;
+- [ ] convergence or singularity warnings;
+- [ ] CV definition when used;
+- [ ] whether AICc/BIC values were comparable;
+- [ ] the selection rule and tolerances;
+- [ ] whether more than one candidate remained practically equivalent;
+- [ ] limitations of the fitted spatial support;
+- [ ] that public kriging/model adjustment was not performed by the 0.3.0 variography layer alone.
+
+# Part XIII. Suggested next material
+
+After this vignette, the recommended sequence is:
+
+1. return to `v00-foundations-to-advanced-tutorial.Rmd` for the complete package roadmap;
+2. revisit `v02-design-aware-baselines-and-spatial-diagnostics.Rmd` if residual targets are unclear;
+3. use the future `v04-kriging-and-geostatistical-prediction.Rmd` after version 0.4.0 is installed;
+4. compare lattice, P-spline, and continuous-space models only after the 0.5.0 model portfolio becomes available;
+5. use bootstrap model-selection stability only after the uncertainty module has been implemented and validated.
+
+# Final perspective
+
+The main advance in version 0.3.0 is not the number of variogram families. It is the separation of decisions that are often collapsed into one automatic step.
+
+A defensible workflow asks, in order:
+
+**What remains after the experimental design is represented? At what distances is that residual field structured? Is the structure directional? Which theoretical families are mathematically admissible for the intended task? Which candidates fit stably? Are their likelihood or predictive criteria actually comparable? Is one model clearly superior, or should several remain in the uncertainty set?**
+
+By retaining these questions as explicit objects and routing logs, `agriFieldSpatial` prepares the analysis for the next stage without pretending that the empirical variogram itself is the final spatial correction.
+
+# References
+
+# Appendix A. Reading the main 0.3.0 objects
+
+## A.1 `afs_variogram`
+
+An empirical variogram object contains more than the table that would normally be plotted. The main fields are intentionally redundant enough for audit work:
+
+| Field | Meaning |
+|---|---|
+| `empirical` | binned lag/direction table or pair cloud |
+| `pairs` | complete pair-level geometry retained by the reference engine |
+| `target` | response or residual label |
+| `adjusted` | whether a design-aware model generated the target |
+| `coords` | coordinates actually used for distance calculations |
+| `plot_id` | stable plot identifiers in the variogram target |
+| `coordinate_system` | `rowcol` or metric `xy` |
+| `coordinate_units` | physical units or row-column index label |
+| `estimator` | Matheron, Cressie, modulus, or pairwise cloud |
+| `cutoff`, `width`, `n_lags` | lag definition |
+| `routing_log` | requested and selected calculation route |
+| `object_hash` | reproducibility identifier |
+
+This structure is useful when a figure is reviewed months later. The plotted semivariance points can be traced to the target, geometry, and pair table without reconstructing the analysis from a caption.
+
+## A.2 `AfsVariogramSpec`
+
+A specification describes a scientific model candidate before or independently of a successful fit. It stores the family, empirical estimator metadata, anisotropy, nugget policy, nested components, fitting method, backend, parameterization, selection metadata, and downstream admissibility.
+
+The separation between specification and fit is important for simulation and validation. A predeclared candidate set can be frozen before outcomes are examined and then reused across simulated scenarios or multiple trials.
+
+## A.3 `afs_vgm_fit`
+
+A theoretical fit stores:
+
+- the requested family and specification;
+- fitting method and selected backend;
+- status and convergence flag;
+- nugget, partial sill, range, and shape parameters where applicable;
+- empirical and fitted semivariances;
+- WLS/OLS objective information;
+- likelihood criteria only when a likelihood fit was actually performed;
+- internal residual-GP CV diagnostics when covariance construction is available;
+- backend-native diagnostics;
+- routing metadata and a hash.
+
+The `status` field should be inspected before parameters are interpreted. A numerical parameter vector from an unstable optimization is not silently promoted to a successful scientific result.
+
+## A.4 `afs_vgm_rank`
+
+The ranking object is a decision record rather than just a sorted table. It records the full candidate table, Pareto set, selected set, criteria requested, criteria that were actually usable, likelihood-comparability flag, equivalence tolerances, explicit weights when used, and the rule that generated the result.
+
+This allows a reviewer to distinguish, for example, “Matérn selected because it had the lowest comparable REML AICc and materially better CV” from “Matérn selected because the analyst assigned 70% weight to CV RMSE.” Those are different scientific decisions and should remain distinguishable.
+
+# Appendix B. Three agronomic interpretation scenarios
+
+## B.1 Strong short-range structure after blocking
+
+Suppose an RCBD has valid randomization and the block-adjusted residual variogram rises rapidly at short distance, then levels off. Directional curves are similar and anisotropy screening retains ratio 1. In that case, a simple isotropic bounded covariance family may be a defensible candidate for 0.4.0 prediction or later joint spatial modeling. There is no need to add anisotropy merely because the field has visible rows.
+
+## B.2 Directional field-operation signal
+
+Suppose maize plots are irrigated along one field axis. The residual directional variogram shows a longer correlation range along irrigation channels than across them, pair support is adequate in both directions, and likelihood/CV screening improves materially for a ratio above 1. The anisotropic specification should then be interpreted in physical field orientation and carried forward explicitly. It should not be described only as an optimizer parameter.
+
+## B.3 Several practically equivalent covariance families
+
+Suppose exponential, spherical, and Matérn candidates all converge, have nearly identical internal CV RMSE, and no comparable likelihood evidence clearly separates them. The correct 0.3.0 conclusion may be a candidate set rather than one winning family. The 0.4.0 stage can then test whether prediction, interval coverage, or field-model inference separates them. Prematurely choosing a family on the fourth decimal place of weighted SSE would understate model-selection uncertainty.
+
+# 30. The 0.4.0 prediction gate is now implemented
+
+The candidate set produced in this vignette can now be passed to the public 0.4.0 prediction layer, but only after the selected fit is kriging-admissible and converged.
+
+```r
+vf <- fits[[ranked$selected[[1L]]]]
+
+cv <- afs_krige_cv(
+  m0, vf,
+  folds="spatial_block",
+  k=5,
+  seed=260831,
+  backend="native"
+)
+
+surface <- afs_krige_surface(
+  m0, vf,
+  resolution=.5,
+  mask="field",
+  backend="native"
+)
+```
+
+This does not retroactively turn variogram ranking into a prediction-only problem. The 0.3.0 evidence remains part of model provenance, while 0.4.0 adds predictive behavior, support, extrapolation, and kriging uncertainty as new evidence. If several covariance families remained equivalent, using the same spatial folds is preferable to choosing a winner first and validating only that winner.
+
+## Release 0.5.0 continuity note
+
+Variogram ranking remains a geostatistical covariance task in 0.5.0 and is not silently converted into a ranking of AR1 x AR1, P-spline, SPDE, or spatial-GLMM candidates. Cross-paradigm comparison begins in the dedicated 0.6.0 portfolio layer.
+
+## Release 0.7.0 continuity note
+
+The analytical object created in this module can now be carried into the 0.7.0 influence and uncertainty layer without changing its original scientific meaning. Influence diagnostics operate on preserved plot identities and residual definitions, while dependence-aware bootstrap routines reuse the frozen model recipe rather than silently rebuilding a different model. This continuity is important for reproducibility: the design, estimand, covariance assumptions, and backend used here remain visible when sensitivity or resampling is performed later. Failed refits are retained as evidence about model stability, and no observation is removed automatically.

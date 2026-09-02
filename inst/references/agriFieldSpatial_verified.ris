@@ -1,0 +1,211 @@
+TY  - JOUR
+AU  - Rodríguez-Álvarez, María Xosé
+AU  - Boer, Martin P.
+AU  - van Eeuwijk, Fred A.
+AU  - Eilers, Paul H. C.
+PY  - 2018
+TI  - Correcting for spatial heterogeneity in plant breeding experiments with P-splines
+JO  - Spatial Statistics
+VL  - 23
+SP  - 52
+EP  - 71
+DO  - 10.1016/j.spasta.2017.10.003
+ER  -
+
+TY  - JOUR
+AU  - Pebesma, Edzer J.
+PY  - 2004
+TI  - Multivariable geostatistics in S: the gstat package
+JO  - Computers & Geosciences
+VL  - 30
+SP  - 683
+EP  - 691
+DO  - 10.1016/j.cageo.2004.03.012
+ER  -
+
+TY  - JOUR
+AU  - Ribeiro Jr., Paulo J.
+AU  - Diggle, Peter J.
+PY  - 2001
+TI  - geoR: A package for geostatistical analysis
+JO  - R News
+VL  - 1
+IS  - 2
+SP  - 14
+EP  - 18
+N1  - No DOI asserted in the verified metadata audit.
+ER  -
+
+TY  - JOUR
+AU  - Covarrubias-Pazaran, Giovanny
+PY  - 2016
+TI  - Genome-Assisted Prediction of Quantitative Traits Using the R Package sommer
+JO  - PLOS ONE
+VL  - 11
+IS  - 6
+SP  - e0156744
+DO  - 10.1371/journal.pone.0156744
+ER  -
+
+TY  - JOUR
+AU  - Werner, Christian R.
+AU  - Gemenet, Dorcus C.
+AU  - Tolhurst, Daniel J.
+PY  - 2024
+TI  - FieldSimR: an R package for simulating plot data in multi-environment field trials
+JO  - Frontiers in Plant Science
+VL  - 15
+SP  - 1330574
+DO  - 10.3389/fpls.2024.1330574
+ER  -
+
+TY  - JOUR
+AU  - Murillo, Didier A.
+AU  - Gezan, Salvador A.
+AU  - Heilman, Ana M.
+AU  - Walk, Thomas C.
+AU  - Aparicio, Johan S.
+AU  - Horsley, Richard D.
+PY  - 2021
+TI  - FielDHub: A Shiny App for Design of Experiments in Life Sciences
+JO  - Journal of Open Source Software
+VL  - 6
+IS  - 61
+SP  - 3122
+DO  - 10.21105/joss.03122
+ER  -
+
+TY  - JOUR
+AU  - Selle, Maria Lie
+AU  - Steinsland, Ingelin
+AU  - Hickey, John M.
+AU  - Gorjanc, Gregor
+PY  - 2019
+TI  - Flexible modelling of spatial variation in agricultural field trials with the R package INLA
+JO  - Theoretical and Applied Genetics
+VL  - 132
+SP  - 3277
+EP  - 3293
+DO  - 10.1007/s00122-019-03424-y
+ER  -
+
+TY  - JOUR
+AU  - Oakey, Helena
+AU  - Verbyla, Arunas
+AU  - Pitchford, Wayne
+AU  - Cullis, Brian
+AU  - Kuchel, Haydn
+TI  - Joint modeling of additive and non-additive genetic line effects in single field trials
+JO  - Theoretical and Applied Genetics
+PY  - 2006
+VL  - 113
+IS  - 5
+SP  - 809
+EP  - 819
+DO  - 10.1007/s00122-006-0333-z
+ER  -
+
+TY  - JOUR
+AU  - Cullis, Brian R.
+AU  - Smith, Alison B.
+AU  - Coombes, Neil E.
+TI  - On the design of early generation variety trials with correlated data
+JO  - Journal of Agricultural, Biological, and Environmental Statistics
+PY  - 2006
+VL  - 11
+IS  - 4
+SP  - 381
+EP  - 393
+DO  - 10.1198/108571106X154443
+ER  -
+
+TY  - JOUR
+AU  - Anselin, Luc
+TI  - Local Indicators of Spatial Association—LISA
+JO  - Geographical Analysis
+PY  - 1995
+VL  - 27
+IS  - 2
+SP  - 93
+EP  - 115
+DO  - 10.1111/j.1538-4632.1995.tb00338.x
+ER  -
+
+TY  - COMP
+AU  - Papritz, Andreas
+TI  - georob: Robust Geostatistical Analysis of Spatial Data
+PY  - 2025
+DO  - 10.32614/CRAN.package.georob
+N1  - R package version 0.3-23
+ER  -
+
+TY  - COMP
+AU  - Hartig, Florian
+TI  - DHARMa: Residual Diagnostics for Hierarchical (Multi-Level / Mixed) Regression Models
+PY  - 2026
+DO  - 10.32614/CRAN.package.DHARMa
+N1  - R package version 0.5.0
+ER  -
+
+TY  - COMP
+AU  - Bivand, Roger
+TI  - spdep: Spatial Dependence: Weighting Schemes, Statistics
+PY  - 2026
+DO  - 10.32614/CRAN.package.spdep
+N1  - R package version 1.4-2
+ER  -
+
+TY  - COMP
+AU  - Canty, Angelo
+AU  - Ripley, Brian
+AU  - Brazzale, Alessandra R.
+TI  - boot: Bootstrap Functions
+PY  - 2025
+DO  - 10.32614/CRAN.package.boot
+N1  - R package version 1.3-32
+ER  -
+
+TY  - COMP
+AU  - Finley, Andrew O.
+AU  - Banerjee, Sudipto
+TI  - spBayes: Univariate and Multivariate Spatial-Temporal Modeling
+PY  - 2026
+DO  - 10.32614/CRAN.package.spBayes
+ER  -
+
+TY  - JOUR
+AU  - Finley, Andrew O.
+AU  - Banerjee, Sudipto
+AU  - Gelfand, Alan E.
+TI  - spBayes for Large Univariate and Multivariate Point-Referenced Spatio-Temporal Data Models
+JO  - Journal of Statistical Software
+PY  - 2015
+VL  - 63
+IS  - 13
+SP  - 1
+EP  - 28
+DO  - 10.18637/jss.v063.i13
+ER  -
+
+TY  - COMP
+AU  - Finley, Andrew O.
+AU  - Datta, Abhirup
+AU  - Banerjee, Sudipto
+TI  - spNNGP: Spatial Regression Models for Large Datasets using Nearest Neighbor Gaussian Processes
+PY  - 2026
+DO  - 10.32614/CRAN.package.spNNGP
+ER  -
+
+TY  - JOUR
+AU  - Finley, Andrew O.
+AU  - Datta, Abhirup
+AU  - Banerjee, Sudipto
+TI  - spNNGP R Package for Nearest Neighbor Gaussian Process Models
+JO  - Journal of Statistical Software
+PY  - 2022
+VL  - 103
+IS  - 5
+SP  - 1
+EP  - 40
+DO  - 10.18637/jss.v103.i05
+ER  -

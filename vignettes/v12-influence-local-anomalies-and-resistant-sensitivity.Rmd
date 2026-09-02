@@ -1,0 +1,550 @@
+---
+title: "Influence, Local Anomalies, Residual Spatial Diagnostics, and Resistant Sensitivity"
+output: rmarkdown::html_vignette
+bibliography: references.bib
+vignette: >
+  %\VignetteIndexEntry{Influence, Local Anomalies, Residual Spatial Diagnostics, and Resistant Sensitivity}
+  %\VignetteEngine{knitr::rmarkdown}
+  %\VignetteEncoding{UTF-8}
+---
+
+# 1. Why influence is not the same as error
+
+A field-trial observation can look unusual for several scientifically different reasons. A plot may contain a transcription or measurement problem, but it may also have legitimate crop damage, unusual soil depth, drainage, border exposure, disease pressure, a spatial transition, or high leverage because of the randomization. The purpose of the 0.7.0 influence layer is therefore **diagnosis and sensitivity**, not automatic removal.
+
+This distinction is especially important in spatial experiments. If a low-yield plot lies inside a coherent low-yield patch, deleting it as a univariate outlier can make the spatial process look weaker than it really is. Conversely, if one isolated plot has an extreme residual after treatment, block, and spatial structure are represented, it deserves a different type of provenance review. Local indicators such as local Moran statistics were developed specifically to identify local spatial association and unusual spatial configurations [@Anselin1995]. `spdep` provides a mature reference implementation of neighborhood and local spatial statistics [@spdep2026].
+
+The 0.7.0 rule is:
+
+**flag -> map -> inspect neighborhood -> quantify influence -> run sensitivity -> document the decision.**
+
+No exported 0.7.0 function deletes an observation from the primary analysis.
+
+# 2. Learning objectives
+
+After this vignette, the reader should be able to:
+
+1. distinguish an unusual residual from an influential experimental unit;
+2. choose plots, blocks, or genotypes as scientifically meaningful deletion units;
+3. interpret approximate leverage diagnostics separately from exact delete-refit sensitivity;
+4. detect local anomalies without confusing edge effects with interior field patches;
+5. combine residual maps, Moran diagnostics, residual variograms, and row/column summaries in one object;
+6. use resistant geostatistics as a sensitivity analysis rather than an automatic replacement;
+7. preserve failed refits and backend limitations in an auditable result;
+8. report influential observations without implying that statistical influence proves data error.
+
+# 3. Data and baseline
+
+```r
+library(agriFieldSpatial)
+data(afs_wheat_grid)
+
+wheat <- afs_data(
+  afs_wheat_grid,
+  response = "yield",
+  plot_id = "plot_id",
+  row = "row",
+  col = "col",
+  block = "block",
+  genotype = "genotype"
+)
+
+design <- afs_design(
+  wheat,
+  type = "rcbd",
+  block = "block",
+  genotype = "genotype",
+  fixed = c("block", "genotype")
+)
+
+m0 <- afs_fit_classical(
+  yield ~ factor(block) + factor(genotype),
+  wheat,
+  design
+)
+```
+
+Influence diagnostics should normally be based on a defensible baseline or spatial model. Screening the raw response can confound treatment contrasts with unusual observations. The retained `plot_id` is critical because every diagnostic row must remain traceable to the physical plot.
+
+# 4. Approximate plot influence
+
+```r
+inf_plot <- afs_influence(
+  m0,
+  unit = "plot",
+  method = "approx",
+  metrics = c("estimate", "fit", "rank")
+)
+
+inf_plot
+```
+
+For a classical linear model, the approximate route can use familiar leverage and Cook-type quantities. For other backends, the package uses only diagnostics that can be reconstructed without claiming an exact deletion result. Approximate influence is computationally attractive for reconnaissance, but it is not equivalent to refitting the model without a unit.
+
+A high leverage value means that the design location has unusual explanatory geometry. A high standardized residual means the response is unusual conditional on the fitted model. Cook-type influence combines aspects of residual size and leverage. These are related but not interchangeable concepts.
+
+# 5. Delete-and-refit sensitivity by block
+
+A block is often a more scientifically meaningful deletion unit than a single plot because plots within a block share design and environmental context.
+
+```r
+inf_block <- afs_influence(
+  m0,
+  unit = "block",
+  method = "delete_refit",
+  metrics = c("estimate", "fit", "rank"),
+  max_refits = 4
+)
+
+inf_block$table
+inf_block$failures
+```
+
+The result retains failures. If removing a block causes singularity, rank deficiency, or backend failure, that event is evidence about fragility and is not silently dropped from the table.
+
+`delta_estimate` asks how far the common fixed-effect estimates move. `delta_aic` is shown only when the metric is available in a comparable form. `rank_correlation` is relevant when a genotype/treatment ranking can be reconstructed after the deletion. These quantities answer different questions and should not be collapsed into one opaque influence score.
+
+# 6. Genotype-level influence
+
+```r
+inf_genotype <- afs_influence(
+  m0,
+  unit = "genotype",
+  method = "delete_refit",
+  max_refits = 5
+)
+```
+
+Deleting a genotype is not a routine data-cleaning operation. This route is mainly a sensitivity experiment: does the estimated spatial/background structure or the ordering of the remaining entries depend strongly on one genotype? In augmented or highly unbalanced designs, the answer may be scientifically important.
+
+# 7. Flag unusual residuals
+
+```r
+flags <- afs_outlier(
+  m0,
+  method = "standardized",
+  threshold = 3,
+  adjust = "none"
+)
+
+flags[flags$flagged, ]
+```
+
+The output retains raw response, fitted value, residual score, p-value approximation, multiplicity-adjusted value where requested, and a `review_only` action label.
+
+For classical models, studentized residuals can also be requested:
+
+```r
+flags_student <- afs_outlier(
+  m0,
+  method = "studentized",
+  adjust = "fdr"
+)
+```
+
+For supported hierarchical generalized models, simulation-based residuals can be requested through the optional DHARMa backend. DHARMa uses simulation to construct scaled residuals and includes spatial-autocorrelation diagnostics [@DHARMa2026]. A missing backend results in a stable capability error; it is not replaced silently by a different residual definition.
+
+# 8. Local anomalies
+
+## 8.1 Neighbor-z screen
+
+```r
+local_z <- afs_local_anomaly(
+  m0,
+  neighbors = "rook",
+  statistic = "neighbor_z"
+)
+```
+
+For plot \(i\), the diagnostic compares the focal standardized residual with the mean and variability of its declared neighbors. Edge plots are explicitly marked because they have fewer neighbors and therefore less stable local support.
+
+The statistic is a reconnaissance measure, not a formal proof of an erroneous plot.
+
+## 8.2 Local Moran
+
+```r
+local_moran <- afs_local_anomaly(
+  m0,
+  neighbors = "rook",
+  statistic = "local_moran",
+  permutations = 999,
+  seed = 260901
+)
+```
+
+Local Moran statistics ask whether a location contributes to local spatial association [@Anselin1995]. In the package-native implementation, finite residuals are permuted only among finite locations and the neighborhood graph is restricted consistently when missing residuals occur. This avoids allowing a missing plot to contaminate an entire local statistic by matrix multiplication.
+
+Permutation p-values are descriptive evidence under the stated randomization of residual values over locations. They do not recreate the original agronomic randomization and should not be interpreted as treatment tests.
+
+## 8.3 Conditional residual anomaly
+
+```r
+local_conditional <- afs_local_anomaly(
+  m0,
+  statistic = "conditional_residual"
+)
+```
+
+The name intentionally reminds the analyst that the diagnostic target is the residual after the fitted mean/design structure, not the raw yield.
+
+# 9. One residual-spatial diagnostic bundle
+
+```r
+rd <- afs_spatial_residuals(
+  m0,
+  diagnostics = c("map", "moran", "variogram", "rowcol"),
+  standardize = TRUE,
+  permutations = 999,
+  seed = 260901
+)
+
+rd
+```
+
+The object retains explicit residual semantics. Depending on backend, “residual” can mean ordinary linear-model residual, conditional mixed-model residual, residual after GLS mean under a covariance model, residual after AR1×AR1 covariance, or residual after SpATS components. The package does not label these all identically without metadata.
+
+The four diagnostic domains serve different purposes:
+
+| Domain | Main question |
+|---|---|
+| Residual map | Where are unexplained positive and negative deviations located? |
+| Moran | Is there global residual association under the chosen neighborhood rule? |
+| Variogram | Does residual semivariance change systematically with distance? |
+| Row/column | Is residual structure still aligned with field lattice directions? |
+
+A “material” residual signal requires concordant evidence rather than a single p-value.
+
+# 10. Resistant geostatistical sensitivity
+
+The optional `georob` package fits Gaussian and resistant geostatistical models and also supplies robust/customary kriging [@georob2025]. In `agriFieldSpatial`, this backend is used only as a **sensitivity route** in 0.7.0.
+
+```r
+if (requireNamespace("georob", quietly = TRUE)) {
+  g <- afs_fit_geostat(
+    yield ~ factor(block) + factor(genotype),
+    wheat,
+    design,
+    covariance = "exponential",
+    engine = "georob"
+  )
+
+  rs <- afs_robust_sensitivity(
+    model = g,
+    engine = "georob",
+    compare = c("fixed", "variance", "spatial", "rank"),
+    tuning.psi = 1
+  )
+
+  rs
+}
+```
+
+The primary model remains the primary model. The robust fit asks whether conclusions are sensitive to a downweighting strategy. A material change does not prove that the classical fit is wrong; it tells the analyst that a small part of the data has strong inferential leverage and deserves agronomic investigation.
+
+The 0.7.0 adapter is deliberately narrower than the full upstream package. It does not reinterpret random genetic or design terms as fixed effects merely to make the backend accept a model. Exponential, Gaussian, and spherical covariance are the validated resistant route at this stage.
+
+# 11. Controlled refit sensitivity without georob
+
+```r
+rs_refit <- afs_robust_sensitivity(
+  model = m0,
+  engine = "refit",
+  compare = c("fixed", "variance", "rank"),
+  threshold = 3
+)
+```
+
+This path uses flagged standardized residuals to create a **secondary delete-refit sensitivity model**. It is intentionally labelled `sensitivity`; the original model is never overwritten, and the package does not recommend replacement automatically.
+
+This is useful in teaching because it makes the consequence of a hypothetical exclusion visible while preserving the original result.
+
+# 12. Three agronomic scenarios
+
+## 12.1 Fertility-gradient wheat trial
+
+A low-yield plot lies beside two similarly low plots in the same field direction. A standardized-residual flag alone could suggest an outlier. A local anomaly map shows that the three plots form a coherent patch and the residual variogram still contains short-range dependence. The appropriate response is to investigate local soil/environmental context, not to delete one plot.
+
+## 12.2 Disease hot spot in a cultivar trial
+
+One block contains localized disease pressure. Block-level delete-refit influence can quantify how much cultivar rankings depend on that block. If ranking is stable, the biological conclusion is reassuring. If it is unstable, the report should state that the treatment ordering is sensitive to a specific field region.
+
+## 12.3 Sensor or harvest-record error
+
+A single plot has an extreme residual, no neighboring support, high leverage, and documented field-sheet inconsistency. Statistical evidence still does not authorize deletion by itself, but it helps direct provenance review. If external records confirm a measurement error, the analyst can document a corrected analysis and retain the original sensitivity result for audit.
+
+# 13. Edge effects and neighborhood support
+
+Field edges are statistically and biologically special. They have fewer lattice neighbors, may receive different competition and spray exposure, and can be subject to border management. `afs_local_anomaly()` therefore returns the neighbor count and an edge indicator.
+
+A local score from one neighbor should not receive the same confidence as a score from four rook neighbors. The package warns when support is very small. In irregular fields, distance or k-nearest-neighbor rules can be preferable, but the chosen rule must have a scientific interpretation.
+
+# 14. Why multiple testing is secondary here
+
+`afs_outlier()` can apply FDR adjustment to residual-flag p-value approximations. That is useful for screening many plots, but multiplicity adjustment does not solve spatial confounding. Fifty modest residuals inside one coherent patch may be more important spatially than one isolated p-value that survives FDR.
+
+The diagnostic workflow therefore emphasizes spatial context before thresholding.
+
+# 15. Influence at the correct experimental unit
+
+Deleting a subplot, whole plot, block, genotype, or environment answers different scientific questions. The current field-trial layer exposes plot, block, and genotype because these are common in the package data contract. The analyst should choose the unit that corresponds to the suspected source of sensitivity.
+
+Deleting individual plots from a split-plot or incomplete-block experiment can break design support in a way that deleting an entire experimental cluster does not. Exact delete-refit failures are retained because inability to refit after deletion is itself evidence that the original inference depends on limited replication or connectivity.
+
+# 16. Resistant weights are not data-quality labels
+
+A resistant estimator may downweight observations that are completely valid but poorly represented by the assumed stationary model. For example, a real transition between soil mapping units can produce points that look atypical under one covariance model. Robust weights should therefore be interpreted alongside maps, field notes, residual diagnostics, and alternative covariance structures.
+
+The goal is sensitivity analysis: **Would the scientific conclusion change if locally atypical information had less influence?**
+
+# 17. Reporting template
+
+A transparent report should state:
+
+- the primary model and why it reflects the design;
+- the unit used for influence analysis;
+- whether diagnostics were approximate or delete-refit;
+- neighborhood rule and permutation seed for local statistics;
+- residual definition used for spatial diagnostics;
+- number and identity of flagged plots, without calling them erroneous unless external evidence supports that conclusion;
+- whether resistant/refit sensitivity changed treatment estimates, variance components, spatial parameters, or rankings;
+- all failed deletion/refit cases;
+- any final data correction together with its provenance justification.
+
+# 18. What not to do
+
+Do not use this workflow as:
+
+1. “delete every point with |z| > 3”; 
+2. “choose the model after removing inconvenient plots”; 
+3. “interpret a local Moran flag as proof of measurement error”; 
+4. “replace the primary analysis automatically with georob”; 
+5. “recalculate until treatment significance improves”.
+
+These practices undermine the experimental design and can create selective inference.
+
+# 19. Integration with earlier releases
+
+The 0.7.0 diagnostic layer depends on the grammar established previously:
+
+**data/design contract -> baseline -> residual spatial diagnosis -> variography -> spatial model -> comparison -> influence/sensitivity.**
+
+This ordering matters. Influence is conditional on the fitted model. If the model omits an obvious field trend, plots on that trend may appear influential only because the model is incomplete.
+
+# 20. Function-selection guide
+
+| Question | Function |
+|---|---|
+| Which plots/blocks/genotypes strongly affect the fit? | `afs_influence()` |
+| Which residuals deserve provenance review? | `afs_outlier()` |
+| Is a focal plot locally inconsistent with its neighborhood? | `afs_local_anomaly()` |
+| Is residual spatial structure still present? | `afs_spatial_residuals()` |
+| Would resistant estimation materially change the conclusion? | `afs_robust_sensitivity()` |
+
+# 21. Minimum audit checklist
+
+- [ ] plot IDs are preserved;
+- [ ] influence unit is scientifically meaningful;
+- [ ] primary model was fixed before sensitivity analysis;
+- [ ] local neighborhood definition is recorded;
+- [ ] seed is recorded for permutation inference;
+- [ ] field-edge support is inspected;
+- [ ] flags are not treated as errors automatically;
+- [ ] failed delete-refits are retained;
+- [ ] resistant analysis is labelled sensitivity;
+- [ ] any actual data exclusion has external provenance justification.
+
+# Final perspective
+
+The most useful question is not “Which plot should I remove?” It is “Which parts of the experiment control the conclusion, and are those parts biologically, spatially, and experimentally plausible?”
+
+`agriFieldSpatial` 0.7.0 makes that question auditable. An unusual observation is placed back into its field neighborhood, its experimental unit, and its influence on estimates and rankings. Resistant fitting provides an additional sensitivity lens. The primary analysis remains visible throughout.
+
+# Appendix A. Technical interpretation of influence domains
+
+## A.1 Estimate sensitivity
+
+For a parameter vector \(\hat\beta\) from the primary model and \(\hat\beta_{(-u)}\) after deleting unit \(u\), a simple diagnostic quantity is the largest absolute common-estimand change,
+
+\[
+D_{\beta,u}=\max_j |\hat\beta_{j,(-u)}-\hat\beta_j|.
+\]
+
+This is intentionally not normalized into a universal cutoff. A change of one unit can be trivial for yield measured in kilograms per hectare and large for a proportion or log-scale parameter. Interpretation remains on the scientific scale. The package retains the common coefficient names so that an analyst can inspect which estimand moved, even when the compact table uses the maximum change for reconnaissance.
+
+The deletion fit is not required to contain every original coefficient. In an incomplete or augmented design, deleting one level can alter estimability. Rather than forcing alignment or inventing a zero difference, the package compares only common estimands and retains failure/structural information separately.
+
+## A.2 Fit sensitivity
+
+A change in AIC is useful only when the likelihood target remains comparable. Exact delete-refit influence changes the data, so `delta_aic` is best understood as a descriptive measure of how the fitted criterion changes after deleting the unit, not as a formal likelihood-ratio test between the two data sets. The primary use is to locate units whose removal radically alters fit behavior.
+
+When a backend does not expose a defensible AIC-like quantity, the metric remains missing. This is preferable to translating an unrelated optimization criterion into AIC units.
+
+## A.3 Rank sensitivity
+
+If genotype or treatment estimates are available before and after deletion, rank stability can be summarized by Spearman correlation. Rank correlation near one means the ordering of common entries is stable, but it does not imply that all estimate differences are small. Conversely, a moderate rank change can occur even when numerical effects move little if several entries were already nearly tied.
+
+For selection decisions, inspect both estimates and rank diagnostics. Rank-only interpretation can exaggerate practical differences among near-equal entries.
+
+# Appendix B. Approximate versus delete-refit influence
+
+Approximate influence diagnostics are local linearizations around the original fit. They are particularly useful when hundreds or thousands of plots make one refit per plot expensive. Their computational advantage comes with a scientific limitation: they assume that the neighborhood of the fitted solution adequately describes the deletion effect.
+
+Delete-refit sensitivity directly recreates the analysis after removing one declared unit. It can reveal nonlinear optimizer changes, boundary variance components, loss of estimability, or covariance changes that an approximate diagnostic cannot. For that reason, a practical workflow is often:
+
+1. use approximate plot influence to screen the full field;
+2. examine maps and local anomalies for the most unusual regions;
+3. choose a small number of scientifically defensible deletion units;
+4. run exact delete-refit sensitivity for those units;
+5. retain every failed refit in the report.
+
+`max_refits` exists to make this sequence explicit. It prevents an accidental request for thousands of expensive refits when the analyst intended a focused sensitivity check.
+
+# Appendix C. Local Moran details
+
+Let \(z_i\) be a centered residual and \(w_{ij}\) a row-standardized neighborhood weight. A local Moran-type statistic can be written as
+
+\[
+I_i = \frac{z_i}{m_2}\sum_j w_{ij}z_j,
+\]
+
+where \(m_2\) is a scale term based on the centered residuals. Positive values can indicate a location surrounded by residuals of similar sign, while negative values can indicate a local contrast. The sign alone does not determine whether the plot is a high-high, low-low, high-low, or low-high configuration; the focal residual and neighborhood values must be inspected together.
+
+Permutation inference in `afs_local_anomaly()` conditions on the selected neighborhood graph. Finite values are permuted among finite locations. This implementation detail matters when a model excluded some observations: multiplying an adjacency matrix by a vector containing missing values could otherwise cause missingness to propagate to neighboring statistics.
+
+The permutation scheme is a spatial diagnostic randomization, not the agronomic treatment randomization. Consequently, local Moran p-values should never replace treatment tests from the experimental model.
+
+# Appendix D. Choosing a neighborhood rule
+
+## D.1 Rook neighbors
+
+Rook adjacency connects plots sharing a side in a row-column lattice. It is often intuitive when field operations and competition act primarily along immediate row/column directions. Interior cells have up to four neighbors, while borders have fewer.
+
+## D.2 Queen neighbors
+
+Queen adjacency also includes diagonal contacts. It can be useful when local processes operate in all directions at a scale similar to one plot spacing. It produces larger neighborhood support and can smooth isolated contrasts more strongly.
+
+## D.3 Distance neighborhoods
+
+A distance rule is appropriate for irregular coordinates or when a physical distance has biological meaning. The threshold should be chosen from plot dimensions, machinery width, irrigation layout, disease dispersal range, or another process-based consideration rather than solely to make a statistic significant.
+
+## D.4 k-nearest neighbors
+
+A k-nearest rule guarantees a minimum number of neighbors but can connect points over very different physical distances in irregular designs. The returned geometry should therefore be checked before interpretation.
+
+# Appendix E. Resistant geostatistics in context
+
+The `georob` package supports both Gaussian (restricted) maximum likelihood and robust geostatistical estimation, as well as robust and customary kriging. In `agriFieldSpatial` 0.7.0, the goal is narrower: use a resistant counterpart to ask whether the scientific conclusion depends strongly on observations that receive low robust weights [@georob2025].
+
+The tuning constant controls the robustness-efficiency trade-off. Smaller values generally imply stronger downweighting. It is not a data-cleaning threshold. A sensitivity analysis can therefore compare more than one scientifically justified tuning value, but it should not select the tuning value that produces the preferred treatment conclusion.
+
+A useful report may show:
+
+| Quantity | Primary | Resistant sensitivity | Interpretation |
+|---|---:|---:|---|
+| treatment contrast | estimate | estimate | magnitude and direction of change |
+| residual variance | estimate | estimate | scale sensitivity |
+| spatial range | estimate | estimate | covariance sensitivity |
+| genotype rank correlation | 1 | rho | decision stability |
+
+If all major conclusions are stable, the resistant analysis supports robustness. If they change, the correct conclusion is sensitivity, followed by field/provenance investigation.
+
+# Appendix F. Diagnostic sequence for a suspicious patch
+
+Consider a rectangular field where six adjacent plots have unexpectedly low yield.
+
+**Step 1: primary residual map.** If the low values disappear after block/treatment adjustment, they were largely explained by design effects and should not be treated as residual anomalies.
+
+**Step 2: residual spatial bundle.** If Moran and the short-lag variogram both indicate remaining association, the patch is part of a broader residual process.
+
+**Step 3: local anomaly statistics.** A low-low cluster with positive local Moran values is different from one isolated low plot surrounded by near-zero residuals.
+
+**Step 4: influence.** Delete-refit one plot only if the question concerns that plot. Delete the whole local cluster only if there is an external reason to treat it as one disturbance unit. Do not switch deletion units after seeing which one changes the treatment p-value most.
+
+**Step 5: resistant sensitivity.** If available and compatible, compare the primary fit with a resistant geostatistical counterpart. Observe whether the patch is downweighted and whether treatment/genotype conclusions change.
+
+**Step 6: provenance.** Check field books, harvest records, sensor logs, disease notes, flooding observations, soil maps, border effects, and plot identifiers.
+
+**Step 7: decision.** Retain valid observations even if influential. Correct or exclude only when a documented data-quality or protocol reason exists, and preserve the original analysis as sensitivity evidence where appropriate.
+
+# Appendix G. Three levels of evidence
+
+The package deliberately separates three evidence levels.
+
+**Statistical unusualness** means that a residual or local statistic is extreme under a diagnostic reference distribution.
+
+**Inferential influence** means that deleting/downweighting a unit changes estimates, fit quantities, spatial parameters, or ranks.
+
+**Data invalidity** is a provenance conclusion based on measurement, protocol, transcription, or experimental evidence.
+
+Only the third level justifies calling an observation erroneous. The first two can motivate investigation but cannot establish invalidity by themselves.
+
+# Appendix H. Reproducibility fields
+
+Influence and sensitivity outputs should be stored with the fitted model hash and frozen data hash. Local permutation diagnostics should retain the seed and neighborhood rule. Exact refits should retain failed-unit identities and messages. Resistant sensitivity should retain backend, covariance family, tuning constant, and any robust weights exposed by the backend.
+
+This metadata is important when a reviewer asks why an observation was discussed or why a sensitivity analysis differs from an earlier report. The package architecture treats reproducibility information as part of the scientific result rather than as console decoration.
+
+# Appendix I. Teaching progression
+
+For a graduate field-experimentation class, the following sequence works well:
+
+1. show a raw yield map and ask students to identify visually unusual plots;
+2. fit the design-aware baseline and show how some apparent anomalies disappear;
+3. calculate standardized residual flags and discuss why a threshold is not a deletion rule;
+4. map local Moran or neighbor-z statistics and discuss patches versus isolated points;
+5. compare approximate and delete-refit influence;
+6. perform a resistant sensitivity analysis;
+7. require a written decision that distinguishes statistical evidence from provenance evidence.
+
+This exercise reinforces the central package principle: the experimental unit and randomization come before algorithmic diagnostics.
+
+# Appendix J. Publication language
+
+Appropriate language is:
+
+“Two plots had standardized residual magnitudes above 3.0. Both observations were retained. Spatial neighborhood diagnostics indicated that one belonged to a coherent low-yield patch, whereas the other was spatially isolated. Delete-refit and resistant sensitivity analyses were used to evaluate the influence of these observations on genotype estimates.”
+
+Inappropriate language is:
+
+“Two outliers were detected statistically and removed.”
+
+The first statement distinguishes detection, spatial context, influence, and the final data decision. The second collapses them into one unsupported step.
+
+# Appendix K. Worked decision matrix
+
+A useful way to avoid automatic deletion is to summarize evidence across several diagnostic domains before any action. The table below is conceptual rather than a numerical cutoff system.
+
+| Pattern | Residual magnitude | Local support | Delete-refit influence | Provenance evidence | Recommended interpretation |
+|---|---|---|---|---|---|
+| isolated extreme | high | low | low | none | retain and monitor; unusual but not controlling inference |
+| isolated extreme | high | low | high | none | retain primary data; emphasize sensitivity and investigate provenance |
+| coherent patch | moderate/high | strong | moderate | plausible field cause | treat as spatial/environmental structure, not isolated bad plots |
+| coherent patch | high | strong | high | disease/flooding documented | report disturbance and sensitivity; exclusion depends on protocol, not statistic alone |
+| isolated extreme | high | low | high | confirmed transcription error | correct from source record and document original/corrected analyses |
+
+This matrix illustrates why a single “outlier yes/no” column is insufficient. Statistical unusualness, spatial context, inferential influence, and provenance provide different kinds of evidence.
+
+# Appendix L. Relationship to model improvement
+
+Influence analysis can also reveal model inadequacy. If many adjacent plots appear influential under the classical baseline but their influence largely disappears after a defensible spatial model is fitted, the original issue was not a collection of bad plots. It was unexplained field structure.
+
+The reverse can occur as well. A flexible smoother may absorb local variation so strongly that one genuinely problematic observation no longer has a large ordinary residual. This is why diagnostics should include fitted surface, standardized/conditional residuals, local neighborhood context, and sensitivity of treatment or genotype estimands.
+
+The package does not use influence diagnostics to choose the spatial model automatically. Model selection remains governed by the 0.6.0 comparison layer, while 0.7.0 asks whether the selected or retained model set is sensitive to localized information.
+
+# Appendix M. Reviewer-facing audit questions
+
+A reviewer or thesis committee can use the following questions to assess a reported influence analysis:
+
+1. Was the experimental unit declared before diagnostics were run?
+2. Were raw values or residuals screened, and why?
+3. Which residual definition was used for the fitted backend?
+4. Was the neighborhood rule chosen from field geometry or from significance?
+5. Were edge plots treated as having reduced local support?
+6. Were exact delete-refit failures retained?
+7. Did the sensitivity analysis alter treatment estimates, uncertainty, covariance parameters, or only rankings?
+8. Was any excluded observation supported by independent provenance information?
+9. Are the primary and sensitivity analyses both available for inspection?
+10. Can the analysis be reproduced from retained plot IDs, model hashes, and seeds?
+
+If these questions can be answered directly from the saved `agriFieldSpatial` objects and report, the diagnostic layer has served its intended purpose.

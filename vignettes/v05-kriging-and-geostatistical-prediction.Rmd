@@ -1,0 +1,824 @@
+---
+title: "agriFieldSpatial 0.4.0: Kriging and Geostatistical Prediction"
+author: "agriFieldSpatial development team"
+output: rmarkdown::html_vignette
+bibliography: references.bib
+vignette: >
+  %\VignetteIndexEntry{agriFieldSpatial 0.4.0: Kriging and Geostatistical Prediction}
+  %\VignetteEngine{knitr::rmarkdown}
+  %\VignetteEncoding{UTF-8}
+---
+
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(collapse = TRUE, comment = "#>", eval = FALSE)
+```
+
+# 1. Why kriging needs a field-trial safeguard
+
+Kriging is a powerful predictor. In agricultural experiments, that power creates a specific risk: a spatial surface fitted to raw yield can reproduce treatment allocation or genotype differences when those effects are spatially structured. Subtracting that surface before the experimental analysis can therefore remove part of the signal the experiment was designed to estimate.
+
+Version 0.4.0 of `agriFieldSpatial` makes the prediction target explicit. The recommended sequence is:
+
+**design -> baseline mean structure -> residual spatial target -> admissible covariance -> kriging -> prediction validation.**
+
+When a response-scale surface is needed, the package combines an explicit mean model with a residual spatial model or fits the mean and covariance jointly. It does not silently implement `raw response -> smooth -> subtract -> ANOVA`.
+
+# 2. Learning objectives
+
+After this vignette, the reader should be able to:
+
+1. distinguish ordinary, simple, and universal kriging;
+2. distinguish latent spatial-process prediction from prediction of a residual observation;
+3. recognize why raw-response kriging is guarded in field experiments;
+4. construct point predictions and retain kriging variance;
+5. use local neighborhoods through explicit `nmax` and `maxdist`;
+6. evaluate predictive behavior using LOO, k-fold, and spatial-block CV;
+7. create masked prediction surfaces;
+8. understand block support and block-kriging variance;
+9. separate regression mean and residual spatial components;
+10. use cokriging only when a valid cross-covariance model exists;
+11. distinguish two-stage residual kriging from a joint geostatistical likelihood model;
+12. choose native, `gstat`, `geoR`, `nlme`, or `georob` routes according to capability rather than convenience.
+
+# 3. Prepare the design-aware spatial target
+
+```r
+library(agriFieldSpatial)
+
+data(afs_wheat_grid)
+
+wheat <- afs_data(
+  afs_wheat_grid,
+  response = "yield",
+  plot_id = "plot_id",
+  row = "row",
+  col = "col",
+  block = "block",
+  genotype = "genotype"
+)
+
+wd <- afs_design(
+  wheat,
+  type = "rcbd",
+  block = "block",
+  genotype = "genotype",
+  fixed = "genotype"
+)
+
+m0 <- afs_fit_classical(
+  yield ~ block + genotype,
+  wheat,
+  wd
+)
+```
+
+The response is yield, but the preferred spatial target is the residual from the design-aware baseline. The genotype and block terms therefore remain in the inferential mean rather than being handed to a spatial interpolator.
+
+# 4. Fit a kriging-admissible covariance model
+
+```r
+vg <- afs_variogram(
+  m0,
+  n_lags = 8,
+  estimator = "matheron"
+)
+
+cand <- afs_variogram_candidates(
+  vg,
+  families = c("exponential", "spherical", "gaussian", "matern"),
+  target = "kriging"
+)
+
+fits <- afs_variogram_fit(
+  vg,
+  candidates = cand,
+  method = "wls",
+  backend = "native"
+)
+
+vr <- afs_variogram_rank(fits)
+vf <- fits[[vr$selected[[1L]]]]
+```
+
+A fitted variogram object must be converged and admissible before it is accepted by prediction functions. This is stricter than merely drawing a theoretical curve through empirical semivariances.
+
+# 5. Ordinary kriging
+
+Ordinary kriging estimates an unknown constant local mean subject to unbiasedness constraints.
+
+```r
+ko <- afs_krige(
+  m0,
+  vf,
+  newdata = data.frame(
+    row = c(4.5, 8.5),
+    col = c(5.5, 12.5)
+  ),
+  type = "ordinary",
+  target = "spatial_process",
+  backend = "native"
+)
+
+ko
+ko$predictions
+```
+
+The output retains coordinates, prediction, kriging variance, standard error, the number of observations used by local native kriging, target metadata, backend, routing log, and covariance model provenance.
+
+# 6. What does `target` mean?
+
+Version 0.4.0 separates three targets.
+
+## 6.1 `spatial_process`
+
+This is the latent correlated spatial component. At the prediction location, the process variance does not include observation-level nugget variance.
+
+```r
+k_latent <- afs_krige(
+  m0, vf,
+  data.frame(row=6.5, col=9.5),
+  target="spatial_process",
+  backend="native"
+)
+```
+
+## 6.2 `residual`
+
+This targets a new residual observation, so nugget uncertainty contributes to the prediction variance.
+
+```r
+k_resid <- afs_krige(
+  m0, vf,
+  data.frame(row=6.5, col=9.5),
+  target="residual",
+  backend="native"
+)
+```
+
+The point predictions can be similar while the uncertainty differs because the estimands differ.
+
+## 6.3 `response`
+
+Raw response kriging is not the default correction route when experimental structure is declared.
+
+```r
+# guarded by default
+# afs_krige(wheat, raw_vgm_fit, newdata=..., target="response")
+```
+
+An expert override exists, but it emits `AFS_W_RAW_SPATIAL_TARGET`. The warning is part of the scientific contract.
+
+# 7. Simple kriging
+
+Simple kriging assumes the mean or trend coefficients are known, not estimated from the same spatial data during the kriging solve.
+
+```r
+ks <- afs_krige(
+  m0,
+  vf,
+  newdata = data.frame(row=5.5, col=7.5),
+  type = "simple",
+  beta = 0,
+  target = "spatial_process",
+  backend = "native"
+)
+```
+
+For residual kriging, zero can be a scientifically meaningful known mean after a properly specified baseline. For a raw response, a known mean assumption usually needs stronger justification.
+
+# 8. Universal kriging
+
+Universal kriging represents a spatially varying mean through covariates or coordinates while retaining correlated residual variation.
+
+```r
+# Example with a declared coordinate trend
+ku <- afs_krige(
+  m0,
+  vf,
+  newdata = data.frame(row=c(4.5,8.5), col=c(5.5,12.5)),
+  type = "universal",
+  trend = ~ row + col,
+  target = "residual",
+  backend = "native"
+)
+```
+
+A trend is not added because a residual map looks interesting. It should correspond to a defensible mean component. If the trend includes agronomic covariates, those covariates must also be supplied for prediction locations.
+
+# 9. Local neighborhoods
+
+A global kriging system can use every observation. A local system can be more computationally efficient and sometimes scientifically more appropriate.
+
+```r
+kl <- afs_krige(
+  m0,
+  vf,
+  newdata = data.frame(row=6.5, col=9.5),
+  nmax = 30,
+  maxdist = 6,
+  backend = "native"
+)
+```
+
+`nmax` and `maxdist` are explicit. The package does not choose a smaller neighborhood silently to obtain a numerically convenient answer.
+
+If too few observations satisfy the neighborhood constraint, the native prediction remains unavailable rather than pretending that the requested local system was solved.
+
+# 10. Extrapolation versus interpolation
+
+Kriging does not become reliable simply because a covariance model returns a number outside the observed field.
+
+The package checks the convex spatial support of the observations. New points outside that support receive an extrapolation warning and an `inside_observed_hull` flag.
+
+```r
+k_out <- afs_krige(
+  m0,
+  vf,
+  newdata = data.frame(row=20, col=30),
+  backend="native"
+)
+```
+
+The prediction is not automatically deleted because extrapolation can be an intentional expert task, but the geometry is recorded.
+
+# 11. Spatial cross-validation
+
+A fitted covariance model should be evaluated on predictions, not only on variogram SSE.
+
+```r
+cv_loo <- afs_krige_cv(
+  m0,
+  vf,
+  folds="loo",
+  backend="native"
+)
+
+cv_loo$metrics
+```
+
+The default metric set includes RMSE, MAE, bias, mean squared prediction error, nominal 95% interval coverage, and mean standardized error.
+
+# 12. Random k-fold CV
+
+```r
+cv_k <- afs_krige_cv(
+  m0,
+  vf,
+  folds="kfold",
+  k=5,
+  seed=260831,
+  backend="native"
+)
+```
+
+The seed and fold assignments are retained. This makes the result reproducible and allows two models to be compared on exactly the same folds.
+
+# 13. Spatial-block CV
+
+Random folds can make prediction look easier than it is because nearby training plots remain available for every held-out plot. Spatial-block CV creates geographically clustered folds.
+
+```r
+cv_sb <- afs_krige_cv(
+  m0,
+  vf,
+  folds="spatial_block",
+  k=5,
+  seed=260831,
+  backend="native"
+)
+```
+
+Version 0.4.0 uses coordinate-based clustering for the automatic block construction. The fold identity remains available in the returned prediction table.
+
+# 14. An important CV limitation in 0.4.0
+
+`afs_krige_cv()` holds the covariance parameters fixed. It withholds observations from the kriging solve, but it does not refit the variogram inside every fold.
+
+The returned object therefore contains:
+
+```r
+cv_sb$model_refit
+# FALSE
+```
+
+This is deliberate and transparent. A full nested CV with covariance re-estimation is more computationally expensive and belongs to later model-comparison/simulation validation. Do not describe the 0.4.0 result as if the entire modeling workflow had been refitted inside each fold.
+
+# 15. Prediction surfaces
+
+```r
+surf <- afs_krige_surface(
+  m0,
+  vf,
+  resolution = 0.5,
+  mask = "field",
+  type = "ordinary",
+  target = "spatial_process",
+  backend = "native"
+)
+
+surf$predictions
+```
+
+The default field mask keeps generated grid points inside the observed convex support. This avoids presenting a large rectangular extrapolation surface simply because rows and columns span a rectangle.
+
+# 16. Surface resolution is display/support metadata
+
+A finer prediction grid produces more cells; it does not create more independent information.
+
+Choose resolution according to plot dimensions, spatial range, computational cost, and intended map use. Do not claim greater spatial precision because the grid was made denser.
+
+# 17. Block kriging changes the estimand
+
+A point prediction estimates a process at one location. Block kriging estimates an average over spatial support.
+
+```r
+blocks <- data.frame(
+  row = c(4, 8),
+  col = c(5, 12),
+  width = c(1, 1),
+  height = c(1, 1)
+)
+
+kb <- afs_krige_block(
+  m0,
+  vf,
+  blocks,
+  discretization = 5,
+  backend = "native"
+)
+
+kb
+```
+
+The native route discretizes each rectangle and integrates covariance over that support. The returned object identifies `support = "block"`.
+
+# 18. Why block variance differs from point variance
+
+A block average smooths fine-scale variation. Its uncertainty therefore generally differs from the uncertainty of a point at the block centroid.
+
+Do not use point kriging at a centroid and label it block kriging. The support of the estimand must appear in the method and report.
+
+# 19. Regression kriging
+
+Suppose a response has a defensible mean relationship with an auxiliary covariate such as elevation, electrical conductivity, or a remote-sensing index.
+
+```r
+# conceptual example; newdata must contain the covariate used by the formula
+rk <- afs_regression_krige(
+  yield ~ elevation,
+  data = field_data,
+  newdata = prediction_grid,
+  residual_model = "auto",
+  backend = "native"
+)
+```
+
+The output separates:
+
+- `mean_prediction`;
+- `spatial_prediction`;
+- final `prediction`;
+- residual kriging variance.
+
+The identity is explicit:
+
+**response prediction = mean-model prediction + residual spatial prediction.**
+
+# 20. Supplied residual covariance versus automatic residual model
+
+When a fitted residual variogram is already available, pass it explicitly.
+
+```r
+rk <- afs_regression_krige(
+  yield ~ elevation,
+  data = field_data,
+  model = fitted_residual_variogram,
+  newdata = prediction_grid,
+  backend = "native"
+)
+```
+
+`residual_model="auto"` is useful for an integrated teaching workflow, but the routing log should be inspected in scientific work so the automatically considered families and ranking rule remain visible.
+
+# 21. Cokriging
+
+Cokriging can use a secondary spatial variable to improve prediction of a primary variable, but it requires a valid joint covariance/cross-covariance system.
+
+```r
+# requires optional gstat
+ck <- afs_cokrige(
+  primary = "yield",
+  secondary = "ec",
+  coordinates = field_ec,
+  newdata = prediction_locations,
+  cross_variogram = "auto",
+  fit_lmc = TRUE,
+  backend = "gstat"
+)
+```
+
+Version 0.4.0 delegates the linear model of coregionalization to `gstat` [@Pebesma2004] and retains the sample multivariable variogram and fitted LMC in backend diagnostics.
+
+# 22. Why the LMC matters
+
+Fitting separate marginal variograms and an arbitrary cross-variogram can yield an invalid multivariate covariance system. The LMC constrains the joint structure so that the coregionalization matrices are positive semidefinite.
+
+This is why `afs_cokrige()` does not implement a casual “secondary variable correlation” shortcut.
+
+# 23. Joint likelihood geostatistics
+
+Two-stage residual kriging and a joint geostatistical model are not the same analysis.
+
+`afs_fit_geostat()` fits the fixed mean and spatial covariance together:
+
+```r
+g0 <- afs_fit_geostat(
+  yield ~ block + genotype,
+  data = wheat,
+  design = wd,
+  covariance = "exponential",
+  nugget = TRUE,
+  method = "reml",
+  engine = "native"
+)
+
+g0
+```
+
+The native engine profiles generalized least-squares fixed effects inside covariance optimization and returns the fitted covariance parameters and likelihood diagnostics.
+
+# 24. ML versus REML
+
+Use ML or REML according to the model-comparison question. REML is generally attractive for variance/covariance estimation when the mean structure is fixed, but restricted likelihoods are not automatically comparable across different fixed-effect spaces.
+
+`agriFieldSpatial` does not reinterpret REML differences as universally valid model-selection scores.
+
+# 25. Optional likelihood backends
+
+Version 0.4.0 provides capability-gated adapters:
+
+- `nlme`: exponential, Gaussian, spherical correlation through GLS;
+- `geoR`: Gaussian-field likelihood routes [@RibeiroDiggle2001];
+- `georob`: Gaussian ML/REML route for exponential, Gaussian, and spherical covariance using its non-resistant regime;
+- `native`: reference implementation for the conservative package covariance families.
+
+Backend availability is reported separately from feature implementation.
+
+# 26. Random genotype effects are deliberately not forced into 0.4.0
+
+A breeding trial may require genotype as random so that BLUP, PEV, reliability, and generalized heritability are meaningful. `afs_fit_geostat()` 0.4.0 is a fixed-mean correlated-residual model. If the `AfsDesign` declares random genotype/treatment roles, the function stops rather than silently fitting them as fixed effects.
+
+The mixed spatial field-model portfolio begins in 0.5.0.
+
+# 27. Three prediction questions that should not be confused
+
+## Question A: What is the residual environmental field at an unsampled location?
+
+Use a residual/latent kriging target.
+
+## Question B: What response is expected at a new location with known covariates?
+
+Use regression/universal kriging or a joint mean-covariance model.
+
+## Question C: What is the adjusted genotype performance?
+
+Kriging alone is not the answer. Use the later joint mixed spatial model with BLUE/BLUP/PEV/SED outputs.
+
+# 28. Compare covariance candidates on the same folds
+
+When several variogram families remain plausible, use identical CV folds.
+
+```r
+set.seed(260831)
+# fit_exp, fit_sph, fit_mat created previously
+cv_exp <- afs_krige_cv(m0, fit_exp, folds="spatial_block", k=5, seed=260831)
+cv_sph <- afs_krige_cv(m0, fit_sph, folds="spatial_block", k=5, seed=260831)
+cv_mat <- afs_krige_cv(m0, fit_mat, folds="spatial_block", k=5, seed=260831)
+```
+
+A small RMSE advantage should be interpreted together with bias, interval coverage, covariance complexity, convergence, and the uncertainty already visible in the variogram-ranking stage.
+
+# 29. Prediction intervals and kriging standard errors
+
+The standard error returned by kriging is conditional on the fitted covariance parameters in this release. It does not automatically propagate variogram-parameter uncertainty or model-selection uncertainty.
+
+This is an important limitation. Spatial bootstrap and Bayesian predictive uncertainty are introduced later precisely because plug-in kriging variance can understate total uncertainty when covariance parameters are weakly identified.
+
+# 30. Agronomic example: interpolating a residual fertility gradient
+
+Suppose a fertilizer trial has a block and treatment model, but residual maps reveal a broad environmental gradient. The workflow is:
+
+1. fit the treatment/block baseline;
+2. verify residual spatial signal;
+3. fit/rank admissible covariance models;
+4. predict the latent residual field;
+5. inspect whether the surface is agronomically consistent with slope, soil, or management metadata;
+6. do **not** reinterpret the predicted surface as treatment effect;
+7. compare later joint spatial field models before revising treatment inference.
+
+The residual map is a diagnostic/prediction product, not a replacement response.
+
+# 31. Agronomic example: prediction using an auxiliary soil covariate
+
+For an irregular trial with measured apparent electrical conductivity, regression kriging can represent a mean relationship with conductivity and a remaining spatial residual.
+
+This route is scientifically preferable to forcing conductivity information into a cross-variable model when the main relationship is a clear regression effect.
+
+# 32. Agronomic example: plot-support versus management-zone support
+
+If the scientific target is a management-zone average, block support matters. A block-kriging prediction can be more relevant than a map of arbitrary fine grid cells.
+
+Document the block dimensions and discretization because they define the estimand.
+
+# 33. Backend cross-checking
+
+The package-native engine is primarily a transparent reference layer. Established geostatistical engines remain essential for cross-checking and specialist capabilities.
+
+For an important analysis, compare equivalent small cases across native and `gstat` or `geoR` where parameterizations are demonstrably matched. Differences caused by range conventions, Matérn smoothness, anisotropy definitions, or nugget interpretation should be reconciled before treating outputs as equivalent.
+
+# 34. Common mistakes
+
+## 34.1 Kriging raw yield and subtracting the map
+
+Use design-aware residual prediction or a joint model.
+
+## 34.2 Selecting the variogram only by minimum SSE
+
+Carry forward the 0.3.0 ranking and prediction evidence.
+
+## 34.3 Treating a dense prediction grid as dense data
+
+Grid resolution is not information density.
+
+## 34.4 Ignoring extrapolation
+
+Inspect `inside_observed_hull` and the extrapolation warning.
+
+## 34.5 Reporting only the predicted mean
+
+Report prediction variance/standard error and the target definition.
+
+## 34.6 Calling point kriging block kriging
+
+Support is part of the estimand.
+
+## 34.7 Using random k-fold CV as the only validation
+
+Use spatial-block folds when realistic spatial separation matters.
+
+## 34.8 Claiming full uncertainty from plug-in kriging variance
+
+Parameter/model uncertainty is not yet propagated in 0.4.0.
+
+## 34.9 Assuming cokriging is always better
+
+A secondary variable helps only when its cross-covariance information is estimable and predictive.
+
+## 34.10 Treating a geostatistical fixed-mean fit as a breeding BLUP model
+
+Random genetic inference belongs to the mixed spatial layer.
+
+# 35. Integrated 0.4.0 workflow
+
+```r
+library(agriFieldSpatial)
+
+data(afs_wheat_grid)
+
+# field/design state
+x <- afs_data(
+  afs_wheat_grid, "yield", "plot_id",
+  row="row", col="col", block="block", genotype="genotype"
+)
+d <- afs_design(x, "rcbd", block="block", genotype="genotype", fixed="genotype")
+afs_validate(x, d)
+
+# baseline
+m0 <- afs_fit_classical(yield ~ block + genotype, x, d)
+
+# residual spatial evidence
+afs_residual_map(m0)
+afs_moran(m0, permutations=999, seed=260831)
+
+# variography and candidate model
+vg <- afs_variogram(m0, n_lags=8)
+cs <- afs_variogram_candidates(vg, target="kriging")
+fs <- afs_variogram_fit(vg, candidates=cs, method="wls", backend="native")
+vr <- afs_variogram_rank(fs)
+vf <- fs[[vr$selected[[1L]]]]
+
+# spatial CV
+cv <- afs_krige_cv(m0, vf, folds="spatial_block", k=5,
+                   seed=260831, backend="native")
+
+# prediction surface
+surface <- afs_krige_surface(m0, vf, resolution=.5,
+                             mask="field", backend="native")
+
+# joint fixed-mean likelihood comparator
+joint <- afs_fit_geostat(
+  yield ~ block + genotype,
+  x, d,
+  covariance="exponential",
+  method="reml",
+  engine="native"
+)
+```
+
+The output should be interpreted as a sequence of scientific questions, not as a competition to produce the smoothest field map.
+
+# 36. Minimum reporting checklist
+
+- [ ] experimental unit and randomization;
+- [ ] baseline mean/design formula;
+- [ ] spatial target: latent process, residual observation, or response;
+- [ ] empirical variogram and candidate-family procedure;
+- [ ] covariance family, nugget, range, sill, smoothness where relevant;
+- [ ] anisotropy convention if used;
+- [ ] kriging type;
+- [ ] local-neighborhood rule;
+- [ ] interpolation/extrapolation status;
+- [ ] prediction support: point or block;
+- [ ] prediction standard errors/variances;
+- [ ] CV fold strategy and seed;
+- [ ] statement that covariance parameters were fixed during 0.4.0 CV;
+- [ ] regression mean and residual spatial components if applicable;
+- [ ] LMC diagnostics for cokriging;
+- [ ] ML versus REML for joint models;
+- [ ] backend and package versions;
+- [ ] limitation that covariance/model uncertainty is plug-in in 0.4.0.
+
+# 37. Handoff to 0.5.0
+
+Version 0.4.0 answers geostatistical prediction questions. Version 0.5.0 broadens the inferential field-trial model portfolio with row/column effects, AR1 x AR1, P-splines/SpATS, and other joint spatial structures.
+
+That distinction matters. A good kriging surface can be scientifically useful even when it is not the best inferential model for genotype or treatment effects. Conversely, a joint field-trial model can improve treatment precision without being chosen because it produces the visually smoothest map.
+
+
+# 39. Ordinary kriging equations and the unbiasedness constraint
+
+For a zero-residual target observed at \(n\) locations, ordinary kriging predicts a new value as a weighted sum
+
+\[
+\widehat{Z}(s_0)=\sum_{i=1}^{n} w_i Z(s_i),
+\]
+
+with weights selected from the covariance model and the constraint
+
+\[
+\sum_{i=1}^{n} w_i = 1.
+\]
+
+The constraint protects unbiasedness under an unknown constant mean. The weights are not inverse-distance weights; they depend on the full covariance among observations as well as covariance between each observation and the prediction location.
+
+This distinction explains why duplicated or nearly duplicated locations can destabilize the kriging system and why a covariance model must be positive definite for the requested configuration.
+
+# 40. Simple kriging as prediction around a known mean
+
+Under simple kriging, the trend coefficients are treated as known. For a scalar known mean \(\mu\), the predictor can be viewed as
+
+\[
+\widehat{Z}(s_0)=\mu + c_0^\top C^{-1}(z-\mu\mathbf{1}),
+\]
+
+where \(C\) is the observation covariance matrix and \(c_0\) contains covariances between observations and the prediction location.
+
+For residuals from a fixed baseline, zero can be a meaningful reference mean, but only if the residual definition actually supports that assumption. Supplying `beta=0` merely because the function requires a value would be scientifically inappropriate.
+
+# 41. Universal kriging constraints
+
+Universal kriging replaces the constant-mean constraint with a trend space. If \(X\) is the training trend matrix and \(x_0\) the trend vector at the new location, the weights satisfy
+
+\[
+X^\top w = x_0.
+\]
+
+This makes prediction unbiased for every mean surface represented by the declared trend basis. It also means the training and prediction trend matrices must have compatible columns. `agriFieldSpatial` checks this before solving the system.
+
+# 42. What the kriging variance includes
+
+For the latent spatial process, the prediction variance measures uncertainty about the correlated process conditional on fitted covariance parameters. For prediction of a new residual observation, the nugget component is additionally relevant.
+
+That distinction is why the package does not return one unqualified column called “uncertainty.” The object records `target`, `support`, and covariance provenance.
+
+The 0.4.0 variance is a **plug-in** variance. It conditions on the estimated variogram/covariance parameters. Bootstrap and Bayesian layers are needed to propagate parameter and model-selection uncertainty.
+
+# 43. Cross-validation metrics in notation
+
+With observed values \(y_i\), held-out predictions \(\hat y_i\), errors \(e_i=y_i-\hat y_i\), and prediction standard errors \(s_i\), the core metrics include
+
+\[
+RMSE=\sqrt{\frac{1}{n}\sum_i e_i^2},
+\qquad
+MAE=\frac{1}{n}\sum_i |e_i|,
+\qquad
+Bias=\frac{1}{n}\sum_i e_i.
+\]
+
+The standardized errors are \(z_i=e_i/s_i\). Their mean should be near zero under a well-calibrated unbiased predictor, while empirical interval coverage compares \(|e_i|\) with the nominal interval width. No single metric is sufficient.
+
+A model with slightly lower RMSE but severe bias or poor coverage should not be declared superior automatically.
+
+# 44. Spatial folds represent a different validation problem
+
+Random k-fold CV evaluates prediction when training observations can remain close to each held-out point. Spatial-block CV asks a harder question: can the model predict when nearby observations are removed together?
+
+The appropriate scheme depends on use. Interpolation inside a dense experimental grid and prediction into a spatial gap are not the same operational problem. Record the fold strategy instead of reporting “cross-validation RMSE” without spatial context.
+
+# 45. Block-support covariance
+
+For a block \(B\), the prediction target is an average over area rather than a point. Its covariance with an observed point involves an integral over the block, and the block self-covariance involves a double integral:
+
+\[
+\operatorname{Cov}\{Z(B),Z(s_i)\}
+=\frac{1}{|B|}\int_B C(u,s_i)\,du,
+\]
+
+\[
+\operatorname{Var}\{Z(B)\}
+=\frac{1}{|B|^2}\int_B\int_B C(u,v)\,du\,dv.
+\]
+
+The native 0.4.0 route approximates these integrals by explicit rectangular discretization. Increasing `discretization` changes numerical approximation, not the field data.
+
+# 46. Regression kriging versus universal kriging
+
+The two approaches can look similar because both include a mean structure and correlated residuals. The distinction in workflow is useful:
+
+- universal kriging solves trend and spatial weighting together for a specified trend basis;
+- regression kriging first estimates an explicit regression mean, then models and kriges its residuals, finally reconstructing the response prediction.
+
+When the auxiliary-variable relationship is scientifically central and its coefficient estimates need separate interpretation, the regression decomposition can be especially transparent.
+
+# 47. Joint likelihood versus plug-in residual kriging
+
+`afs_fit_geostat()` estimates mean coefficients and covariance parameters within one likelihood. For Gaussian data with covariance matrix \(C(\theta)\), the generalized least-squares mean estimate is
+
+\[
+\widehat{\beta}(\theta)
+=\{X^\top C(\theta)^{-1}X\}^{-1}
+  X^\top C(\theta)^{-1}y.
+\]
+
+The covariance parameters are optimized while this mean estimate changes. This differs from fitting OLS first, freezing residuals, and then fitting a variogram.
+
+Neither route is universally superior. The joint likelihood model can better reflect dependence during mean estimation, while two-stage residual variography can be more transparent for teaching and diagnostics. Their scientific targets and assumptions should be reported explicitly.
+
+# 48. Boundary estimates
+
+Spatial likelihoods can place the nugget near zero, push the range toward the field diameter, or estimate weak partial sill. These are not merely optimizer inconveniences. They can signal that the data do not identify the requested decomposition.
+
+Version 0.4.0 emits/retains boundary diagnostics where detectable. A boundary result should trigger sensitivity analysis rather than an automatic retry until a preferred interior solution appears.
+
+# 49. Choosing among native, gstat, geoR, nlme, and georob
+
+Use the native route for transparent reference calculations and the package's validated covariance convention. Use `gstat` when nested variograms, block prediction, neighborhoods, or multivariable LMC/cokriging are central [@Pebesma2004]. Use `geoR` for its likelihood/kriging ecosystem [@RibeiroDiggle2001]. Use `nlme` when a GLS correlation formulation matches the desired fixed-mean model. Use the 0.4.0 `georob` adapter only for the explicitly supported Gaussian ML/REML isotropic families; the later resistant-analysis module has a different scientific purpose.
+
+The backend is part of reproducibility metadata, but the scientific model should be chosen before the software engine whenever possible.
+
+# 50. A prediction table for publication
+
+For point or block predictions, a useful table contains:
+
+| location/support | target | prediction | SE | covariance family | backend | extrapolation |
+|---|---|---:|---:|---|---|---|
+| location A | latent process | ... | ... | exponential | native | no |
+| location B | residual | ... | ... | exponential | native | no |
+| block C | block process | ... | ... | spherical | gstat/native | no |
+
+Do not replace the target column with a generic label such as “adjusted value.” The target is essential to interpreting both the estimate and its uncertainty.
+
+# 51. Reproducibility information to retain
+
+A prediction artifact should be reconstructible from:
+
+- hash/version of canonical data;
+- design/baseline formula;
+- residual definition;
+- empirical variogram settings;
+- fitted covariance family and parameters;
+- anisotropy settings;
+- backend and version;
+- prediction coordinates/support;
+- neighborhood rule;
+- CV fold definition and seed;
+- extrapolation policy;
+- target definition;
+- package version.
+
+The routing logs and object hashes in `agriFieldSpatial` are designed to preserve this chain.
+
+# 52. Final perspective
+
+The central contribution of the 0.4.0 prediction layer is not simply that it can interpolate field values. Mature geostatistical software already does that well [@Pebesma2004; @RibeiroDiggle2001]. The package contribution is the design-aware contract around prediction.
+
+A kriging operation must state what is being predicted, which experimental effects have already been represented, which covariance model is admissible, where interpolation becomes extrapolation, what spatial support is targeted, how prediction error is assessed, and which uncertainty is still omitted.
+
+For field experiments, that discipline is more important than producing another smooth map.
+
+
+## Release continuity note
+
+Later simulation and design modules reuse the covariance and prediction semantics defined here. Kriging variance, process variance, response variance, and block support remain distinct quantities in power and future-design studies.
+
+# References

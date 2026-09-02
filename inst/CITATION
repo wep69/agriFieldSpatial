@@ -1,0 +1,9 @@
+citHeader("To cite agriFieldSpatial in publications, use:")
+
+bibentry(
+  bibtype = "Manual",
+  title = "agriFieldSpatial: Design-Aware Spatial Workflows for Agricultural Field Experiments",
+  author = c(person("Walter", "Esfrain Pereira"), person("Magali Haidee", "Pereira Martinez")),
+  year = "2026",
+  note = "R package version 1.0.0"
+)

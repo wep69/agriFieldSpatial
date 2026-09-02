@@ -1,0 +1,586 @@
+---
+title: "Separable AR1 x AR1 Field Models: Specification, Profiling, and Diagnostics"
+output: rmarkdown::html_vignette
+vignette: >
+  %\VignetteIndexEntry{Separable AR1 x AR1 Field Models}
+  %\VignetteEngine{knitr::rmarkdown}
+  %\VignetteEncoding{UTF-8}
+bibliography: references.bib
+---
+
+> **Release:** `agriFieldSpatial` 0.5.0  
+> **Scope:** package-native Gaussian REML reference/profile solver plus explicitly gated validation backends.  
+> **Data status:** examples use deterministic teaching data, not experimental evidence.
+
+# 1. Why AR1 x AR1 has its own module
+
+A separable AR1×AR1 covariance is widely useful for rectangular field trials because local residual association can differ between row and column directions while retaining a parsimonious structure. It is also easy to misuse. Ordering, missing cells, randomization, nugget definition, parameter boundaries, and the distinction between fixed and random genotype effects can materially change the analysis.
+
+For that reason, `agriFieldSpatial` does not hide AR1×AR1 behind an opaque `spatial = TRUE` argument. Version 0.5.0 separates **specification**, **fitting**, **profiling**, and **diagnosis**.
+
+# 2. Learning objectives
+
+After working through this vignette, the reader should be able to:
+
+1. state the separable covariance mathematically;
+2. distinguish row and column correlation parameters;
+3. understand why each `rho` must lie strictly inside `(-1,1)`;
+4. identify the role of an independent nugget;
+5. preserve random design variance components in the native solver;
+6. detect a fixed/random role conflict before fitting;
+7. inspect an objective profile rather than trusting a single optimizer result;
+8. recognize near-boundary correlation and ill-conditioning;
+9. understand how missing cells are represented;
+10. use the native solver as an open numerical reference rather than claiming equivalence with every commercial implementation.
+
+# 3. Public API
+
+| Function | Role |
+|---|---|
+| `afs_ar1xar1()` | freeze a covariance specification |
+| `afs_fit_ar1xar1()` | estimate spatial and declared design variance components |
+| `afs_ar1xar1_profile()` | expose the REML objective over candidate correlations |
+| `afs_ar1xar1_diagnose()` | boundary, profile, conditioning, residual checks |
+
+These objects are intentionally separate. An `AfsModelSpec` can be examined, stored, and hashed before a model is fitted.
+
+# 4. Mathematical structure
+
+For observations at lattice cells `(r_i,c_i)` and `(r_j,c_j)`, the package-native correlation is
+
+\[
+R_{ij} = \rho_r^{|r_i-r_j|}\rho_c^{|c_i-c_j|},
+\]
+
+with
+
+\[
+-1 < \rho_r < 1, \qquad -1 < \rho_c < 1.
+\]
+
+The residual covariance can include an independent nugget:
+
+\[
+V_{spatial}=\sigma_s^2R+\sigma_e^2I.
+\]
+
+When the design declares additional random factors, the native solver extends this to
+
+\[
+V = \sigma_s^2R+\sigma_e^2I+
+\sum_{q=1}^{Q}\sigma_q^2 Z_qZ_q^{\mathsf T}.
+\]
+
+This matters. A randomized block effect is not silently discarded merely because spatial covariance has been introduced.
+
+# 5. Construct the field and design
+
+```r
+library(agriFieldSpatial)
+data(afs_wheat_grid)
+
+wheat <- afs_data(
+  afs_wheat_grid,
+  response = "yield",
+  plot_id = "plot_id",
+  row = "row",
+  col = "col",
+  block = "block",
+  genotype = "genotype"
+)
+
+design <- afs_design(
+  wheat,
+  type = "rcbd",
+  block = "block",
+  genotype = "genotype",
+  fixed = "genotype",
+  random = "block"
+)
+```
+
+The formula for the native AR1×AR1 fit contains fixed effects. Random roles come from `AfsDesign` and enter the covariance model separately.
+
+# 6. Freeze the specification first
+
+```r
+s11 <- afs_ar1xar1(
+  row = "row",
+  col = "col",
+  estimate = "both",
+  nugget = TRUE,
+  backend = "native_profile"
+)
+
+s11
+```
+
+A sensitivity specification can hold one direction fixed:
+
+```r
+s_row <- afs_ar1xar1(
+  rho_col = 0.30,
+  estimate = "row",
+  nugget = TRUE
+)
+```
+
+Or both correlations can be fixed for a pure profile/golden comparison:
+
+```r
+s_fixed <- afs_ar1xar1(
+  rho_row = 0.45,
+  rho_col = 0.20,
+  estimate = "none"
+)
+```
+
+# 7. Fit the native reference model
+
+```r
+m11 <- afs_fit_ar1xar1(
+  yield ~ genotype,
+  wheat,
+  design,
+  spec = s11,
+  engine = "native_profile",
+  method = "reml"
+)
+
+m11
+```
+
+The fitted object retains:
+
+- `rho_row` and `rho_col`;
+- spatial variance;
+- nugget variance;
+- declared random-effect variance components;
+- covariance and correlation matrices for the analysis rows;
+- fixed-effect coefficients;
+- optimization objective and convergence status;
+- boundary flag;
+- design, data, formula, and hashes.
+
+This retention is deliberate. A single printed `rho` pair is not enough for auditability.
+
+# 8. Fixed/random role conflicts are errors
+
+Suppose genotype is declared random in the design:
+
+```r
+random_g <- afs_design(
+  wheat,
+  type = "rcbd",
+  block = "block",
+  genotype = "genotype",
+  fixed = "block",
+  random = "genotype"
+)
+```
+
+The following scientific contradiction is rejected:
+
+```r
+# Intentionally invalid:
+# afs_fit_ar1xar1(yield ~ block + genotype, wheat, random_g)
+```
+
+`genotype` cannot be simultaneously declared random and inserted as a fixed formula term. The user must choose the estimand intentionally. This safeguard becomes particularly important for breeding analyses, where fixed-genotype BLUEs and random-genotype BLUPs answer different questions.
+
+# 9. Profile the two-dimensional correlation surface
+
+Optimizer convergence does not reveal whether the optimum is well identified. A broad flat valley can produce an apparently valid fit but weak information about individual correlations.
+
+```r
+prof <- afs_ar1xar1_profile(
+  m11,
+  rho_row = seq(0.0, 0.9, by = 0.1),
+  rho_col = seq(0.0, 0.9, by = 0.1),
+  refine = TRUE
+)
+
+prof
+head(prof$table)
+```
+
+The table retains every evaluated pair and its objective. Failed candidates remain visible rather than being silently discarded.
+
+## 9.1 What a useful profile looks like
+
+A well-identified profile has a distinct basin around the optimum. A nearly horizontal valley indicates that row and column correlation may trade off. A best point on the edge of the grid requires a wider grid or a reconsideration of the model.
+
+Do not interpret profile curvature as a generic confidence interval without a defined likelihood-based construction. In 0.5.0 it is primarily a diagnostic.
+
+# 10. Diagnose the fitted model
+
+```r
+d11 <- afs_ar1xar1_diagnose(
+  m11,
+  profile = prof,
+  checks = c("boundary", "profile", "residual", "conditioning", "prediction")
+)
+
+d11
+```
+
+The diagnostic object separates several concerns:
+
+**Boundary.** Is either absolute correlation close to one?
+
+**Profile.** Does the objective meaningfully distinguish nearby parameter values?
+
+**Conditioning.** Is the fitted covariance numerically close to singular?
+
+**Residual.** Are residuals finite and is their scale estimable?
+
+**Prediction.** In 0.5.0 this check is deliberately recorded as not scored. Predictive model-portfolio scoring belongs to 0.6.0 rather than being invented prematurely.
+
+# 11. Why the nugget is not optional bookkeeping
+
+If `nugget = TRUE`, the covariance distinguishes structured spatial variation from independent plot-level residual variation. Setting nugget to zero asserts that all residual variation can be explained by the separable field process plus declared random design components.
+
+```r
+m_no_nugget <- afs_fit_ar1xar1(
+  yield ~ genotype,
+  wheat,
+  design,
+  spec = afs_ar1xar1(nugget = FALSE)
+)
+```
+
+A zero-nugget model may be a useful sensitivity analysis, but it should not be chosen solely because it yields a stronger correlation estimate.
+
+# 12. Missing plots
+
+A rectangular lattice can contain intentionally unobserved positions. `agriFieldSpatial` distinguishes an explicitly declared hole/missing cell from an accidental row/column inconsistency. Incomplete grids are admissible for the native submatrix covariance only when missing positions are already represented in the `AfsField` contract.
+
+This rule prevents a data-cleaning error from being reinterpreted as a valid sparse field design.
+
+# 13. Why separability is a substantive assumption
+
+The model assumes that row and column association multiply. For two cells separated by two rows and three columns,
+
+\[
+\operatorname{Cor}=\rho_r^2\rho_c^3.
+\]
+
+This is parsimonious and often computationally attractive, but it rules out interactions in which correlation direction changes with location or distance. If the field displays irregular geometry, nonstationary patches, or a physical process not aligned to the row/column lattice, continuous-space or smooth alternatives may be more appropriate.
+
+# 14. Negative correlation
+
+The specification permits negative `rho` values because a valid AR1 sequence can alternate. In agronomic field trials, a strong negative estimate deserves careful investigation. Potential explanations include alternating management passes, systematic plot allocation, competition patterns, or model misspecification.
+
+The package does not coerce a negative estimate to zero simply because positive spatial association is more common.
+
+# 15. Compare with one-dimensional AR1
+
+One-dimensional AR1 is nested conceptually in the sense that only one direction carries correlation. It can be informative to fit a row-only or column-only model first.
+
+```r
+if (requireNamespace("nlme", quietly = TRUE)) {
+  ar_row <- afs_fit_ar1(
+    yield ~ block + genotype,
+    wheat,
+    axis = "row",
+    group = "col",
+    engine = "nlme"
+  )
+}
+```
+
+However, version 0.5.0 does not automatically rank the one-dimensional and two-dimensional fits. Different engines, likelihood definitions, fixed-effect structures, and prediction goals must be reconciled first. That is a 0.6.0 responsibility.
+
+# 16. Three agronomic scenarios
+
+## 16.1 Wheat breeding grid
+
+Genotypes occupy a regular lattice with randomized blocks. Fit genotype as fixed for treatment comparison and block as a declared random component. AR1×AR1 then models residual association between neighboring cells after those design terms are retained.
+
+## 16.2 Sugarcane variety rows
+
+Long plots may create stronger association along one direction than across rows. A profile may indicate high `rho_col` and low `rho_row`. This should be interpreted alongside physical plot dimensions; row/column indices are not automatically metres.
+
+## 16.3 Soybean trial with internal holes
+
+Missing plots from establishment failure should remain explicit. Do not renumber the remaining columns to make the lattice appear complete. The covariance should be formed on the observed submatrix of the original field indexing.
+
+# 17. Numerical reference role
+
+The native solver exists for transparency and validation. It uses a Gaussian ML/REML objective and direct covariance algebra suitable for small to moderate teaching and validation cases. It is not presented as a replacement for every highly optimized field-trial backend.
+
+Equivalent external formulations can differ in:
+
+- residual parameterization;
+- whether nugget is separate;
+- treatment of missing cells;
+- random-effect parameterization;
+- constraints and starting values;
+- REML constants;
+- sparse versus dense numerical algebra.
+
+Cross-backend agreement should therefore compare estimands and covariance definitions, not only printed parameter names.
+
+# 18. Computational considerations
+
+Dense covariance calculations scale poorly with the number of plots. The native reference solver should not be used merely because it is available when a large production trial is better handled by a validated sparse backend.
+
+`afs_capabilities()` reports the installed engines and validation tiers. `afs_doctor()` can preflight a plan without installing software automatically.
+
+# 19. Residual spatial checks
+
+After fitting, inspect the residual field:
+
+```r
+afs_residual_map(m11, wheat)
+afs_moran(m11, method = "rook", permutations = 999, seed = 260831)
+```
+
+Remaining spatial association does not necessarily mean that `rho` must be increased. It can indicate nonseparability, a broad trend, local patches, heteroscedasticity, or an inappropriate mean model.
+
+# 20. Report the full covariance definition
+
+A publication-quality methods section should include:
+
+1. coordinate/index definition;
+2. formula for the fixed mean;
+3. random design factors;
+4. separable correlation equation;
+5. whether nugget was estimated;
+6. ML or REML;
+7. estimated `rho_row`, `rho_col`, spatial variance, nugget, and design variance components;
+8. convergence/boundary diagnostics;
+9. handling of missing cells;
+10. software/backend/version.
+
+# 21. Common mistakes
+
+**Treating row/column labels as physical distances.** AR1 uses ordered lattice lag.
+
+**Dropping randomized blocks.** Spatial residual covariance does not reproduce the randomization mechanism.
+
+**Putting a random genotype in the fixed formula.** The package blocks this conflict.
+
+**Ignoring a flat profile.** A numerical optimum can be weakly identified.
+
+**Comparing REML objectives across different fixed-effect structures.** Such comparisons are not automatically valid.
+
+**Reading a near-one correlation as proof of a highly predictable field.** Boundary estimates can be symptoms of misspecification.
+
+# 22. Validation exercise with simulated truth
+
+A useful developer-side exercise is:
+
+1. create a complete `r × c` lattice;
+2. choose known `rho_row` and `rho_col`;
+3. construct `R_row \otimes R_col` or the equivalent pairwise formula;
+4. add block random variance and nugget;
+5. simulate many Gaussian fields with a frozen seed;
+6. refit the native solver;
+7. evaluate parameter bias, coverage, convergence, and boundary frequency.
+
+One realization is not sufficient to validate an estimator. The 0.5.0 numerical fixture checks algebra and recovery in frozen scenarios; the full simulation operating-characteristic battery remains part of later release validation.
+
+# 23. Teaching prompts
+
+1. What happens to identifiability if every block is exactly one complete row?
+2. Why can a two-dimensional trend produce high estimated AR1 correlations?
+3. How does an independent nugget change the interpretation of `rho`?
+4. Why should a profile retain failed candidate pairs?
+5. When would SpATS be a more plausible candidate than AR1×AR1?
+
+# 24. Reproducibility checklist
+
+- [ ] Field lattice is ordered and regular.
+- [ ] Missing cells are explicitly represented.
+- [ ] Design randomization has been declared.
+- [ ] Random roles do not appear as fixed formula terms.
+- [ ] Correlations are constrained to `(-1,1)`.
+- [ ] Nugget policy is reported.
+- [ ] REML/ML status is reported.
+- [ ] Objective profile inspected.
+- [ ] Boundary and conditioning diagnostics retained.
+- [ ] Residual map inspected.
+- [ ] Backend/version and capability tier retained.
+- [ ] No automatic 0.6.0 model-ranking claim is made.
+
+# 25. Starter script
+
+```r
+library(agriFieldSpatial)
+data(afs_wheat_grid)
+
+wheat <- afs_data(
+  afs_wheat_grid, "yield", "plot_id",
+  row = "row", col = "col",
+  block = "block", genotype = "genotype"
+)
+
+design <- afs_design(
+  wheat, "rcbd",
+  block = "block", genotype = "genotype",
+  fixed = "genotype", random = "block"
+)
+
+spec <- afs_ar1xar1(nugget = TRUE)
+fit <- afs_fit_ar1xar1(yield ~ genotype, wheat, design, spec)
+profile <- afs_ar1xar1_profile(
+  fit,
+  rho_row = seq(0, .8, .1),
+  rho_col = seq(0, .8, .1)
+)
+diagnostics <- afs_ar1xar1_diagnose(fit, profile)
+
+fit
+profile
+diagnostics
+afs_residual_map(fit, wheat)
+```
+
+# Final perspective
+
+The value of AR1×AR1 is not that it is a familiar spatial option. Its value is that it expresses a specific, testable hypothesis about ordered field dependence with relatively few parameters. `agriFieldSpatial` 0.5.0 makes that hypothesis explicit, retains the design covariance alongside it, and exposes the objective surface so that analysts can distinguish a well-supported spatial structure from a convenient numerical fit.
+
+
+## Release continuity note
+
+The separable AR1×AR1 definition used here is also the reference structure for later bootstrap, Bayesian-grid, simulation, and design-evaluation modules. Row and column ordering must therefore remain unchanged across those workflows.
+
+# Appendix A. Advanced AR1 x AR1 implementation notes
+
+## A.1 Covariance assembly with random design effects
+
+The native solver creates the spatial correlation matrix from observed lattice indices, scales it by a spatial variance, adds an independent nugget when requested, and then adds one covariance contribution for every random grouping factor declared in `AfsDesign`. For a random block factor, the matrix `ZZ'` has value one for plot pairs in the same block and zero otherwise. Its variance component is estimated jointly with the spatial parameters.
+
+This architecture is important for validation because it makes the target covariance explicit. It also prevents a common two-stage shortcut in which block-adjusted residuals are created once and spatial covariance is then estimated as though the block adjustment were known without uncertainty.
+
+## A.2 REML objective
+
+For Gaussian data with covariance `V` and fixed-effect matrix `X`, the restricted likelihood depends on `log|V|`, the generalized least-squares residual quadratic form, and `log|X'V^{-1}X|`. The native implementation evaluates these quantities directly by Cholesky-based linear algebra. The constants used for optimization are retained consistently within the package reference solver.
+
+Cross-backend comparisons should not compare printed REML objective values unless the same constant convention and fixed-effect structure are confirmed. Parameter estimates and fitted covariance matrices are often more useful golden targets.
+
+## A.3 Parameter transformations
+
+The optimizer works on an unconstrained scale. Correlations are transformed by `tanh`, ensuring that estimated `rho` remains strictly inside `(-1,1)`. Variances are optimized on the log scale, ensuring positivity. These transformations avoid invalid covariance proposals without post-hoc clipping.
+
+A fitted value close to the transformed boundary still triggers a diagnostic warning. Mathematical validity does not guarantee practical identifiability.
+
+## A.4 Positive definiteness
+
+For regular AR1 correlation matrices with `|rho| < 1`, each one-dimensional correlation matrix is positive definite. The separable complete-grid correlation can be viewed as a Kronecker product of row and column matrices under compatible ordering. For an incomplete field, the covariance among observed cells is a principal submatrix and remains positive definite when the parent model is valid.
+
+The package nevertheless adds small numerical jitter before dense Cholesky operations to protect against floating-point singularity in near-boundary cases. That jitter is numerical stabilization, not an additional estimated variance component.
+
+## A.5 Missing cells and ordering
+
+Removing an failed plot from the dataset must not cause the next plot to be relabelled as adjacent. The original row and column coordinates define lags. If row 4, column 8 is missing, plots at columns 7 and 9 remain separated by two column steps. This is why missing cells must be explicit in the field contract.
+
+## A.6 Block variance versus spatial variance
+
+A randomized block can span a large field region and therefore be correlated with spatial position. The native covariance model can estimate both block variance and residual AR1×AR1 variance, but the information available to separate them depends on the layout. If blocks coincide almost perfectly with spatial strips, profile flatness or unstable variance estimates may reveal weak identifiability. No optimizer can recover information the design does not contain.
+
+## A.7 Genotype as random
+
+When genotype is declared random, it enters the covariance through its own grouping matrix in the native solver. It must not also be included as a fixed term in the formula. This structure prepares the package for the BLUE/BLUP and heritability layer in 0.6.0, where prediction-error variance and shrinkage need to be harmonized across spatial engines.
+
+In 0.5.0 the fitted random-genotype variance can be inspected, but cross-engine selection summaries are not yet claimed.
+
+## A.8 Starting values
+
+Default starting correlations are moderate rather than near the boundary. Poor starting values can slow optimization or find a local solution in a flat objective surface. The profile function is therefore useful even when the optimizer reports convergence. For difficult trials, use several scientifically plausible starting specifications and check that the same basin is reached.
+
+## A.9 Fixed-rho sensitivity
+
+`estimate = "none"`, `"row"`, or `"col"` supports controlled sensitivity analysis. For example, one can fix `rho_col` at values suggested by an independent previous trial and estimate only `rho_row`. Such analysis should be described as conditional on the fixed parameter, not as the same inferential problem as estimating both correlations.
+
+## A.10 Profile grids
+
+A coarse grid is valuable for finding the global shape of the objective. The optional refinement then searches locally around the best coarse cell. The profile table retains failures because a region of systematic numerical failure can itself be diagnostic of boundary or conditioning problems.
+
+The package does not replace a failed profile point with interpolation. That would make the diagnostic surface look smoother than the actual solver behavior.
+
+## A.11 Conditioning threshold
+
+A large condition number indicates that small numerical perturbations can produce large changes in linear-system solutions. High conditioning can arise when correlations approach one, when random variance components create nearly redundant covariance patterns, or when the fixed model is poorly identified. A conditioning warning should trigger model/design review rather than automatic regularization that changes the scientific model.
+
+## A.12 Residual interpretation
+
+The native residuals are the observed response minus the generalized least-squares fixed mean. They are not BLUP-corrected latent spatial effects. Mapping them is useful for checking remaining spatial pattern, but they should not be interpreted as estimates of environmental stress. A latent field map would require an explicit prediction step.
+
+## A.13 Prediction diagnostic placeholder
+
+`afs_ar1xar1_diagnose()` records prediction as `not_scored_in_0.5.0`. This is intentional. A valid predictive comparison should define folds, decide whether covariance parameters are re-estimated within folds, preserve treatment balance, and choose metrics matching the scientific goal. Those decisions belong to the model-portfolio layer rather than a quick internal score.
+
+## A.14 Example: strong row correlation, weak column correlation
+
+Consider a trial cultivated with long machinery passes along rows. Soil compaction and irrigation may make neighboring plots within a row more similar than plots in adjacent rows. A fitted `rho_row` substantially larger than `rho_col` can be plausible. The result should still be checked against plot dimensions and management orientation. Swapping the row/column labels should swap the scientific interpretation; it should not leave an ambiguous “spatial rho”.
+
+## A.15 Example: high nugget
+
+A high nugget relative to spatial variance means considerable plot-level variation remains independent after the separable field process and design random effects. This can occur with measurement error, microscale soil variation, or biological variability. It does not mean the spatial model failed. Conversely, a near-zero nugget can be suspicious if every residual fluctuation is being forced into a highly flexible correlated component.
+
+## A.16 Example: boundary rho
+
+If `rho_col = 0.98`, the fitted correlation declines extremely slowly with column lag. Check whether a broad column trend was omitted, whether blocks align with columns, whether the number of columns is sufficient, and whether P-spline or fixed-trend alternatives describe the structure more naturally. The boundary warning is a scientific signal, not merely an optimizer nuisance.
+
+## A.17 Cross-backend golden validation
+
+When equivalent formulations are available, developer validation should compare:
+
+- covariance matrices at fixed parameters;
+- generalized least-squares coefficients;
+- variance component estimates;
+- fitted residuals;
+- profile minima;
+- missing-cell handling;
+- parameter transformations;
+- likelihood differences up to known constants.
+
+A single agreement in final genotype ranking is insufficient to validate the covariance implementation.
+
+## A.18 Computational scaling
+
+The native solver uses dense matrices and is intended as a transparent reference and moderate-size analysis route. Complexity rises rapidly as plot count grows. Sparse specialized software can be more appropriate for large breeding trials. The capability registry allows such engines to be validated against the native reference on smaller frozen fixtures without making the native engine a performance benchmark.
+
+## A.19 Method reporting language
+
+A concise methods sentence can state that residual covariance was modelled as a separable first-order autoregressive process in row and column directions, with independently estimated row/column correlations and nugget, while randomized block/genotype variance components were retained according to the declared design. The report should then give estimates, software/version, and boundary/profile diagnostics.
+
+## A.20 What not to report
+
+Avoid language such as “AR1×AR1 corrected spatial error and therefore increased accuracy” unless the later precision layer actually quantifies the relevant uncertainty metric. In 0.5.0 the defensible statement is that a candidate spatial covariance was fitted, its parameters and diagnostics were obtained, and its residual behavior can be compared descriptively with other candidate models.
+
+## A.21 Final audit questions
+
+Before accepting the fit, verify: Is the lattice regular? Are coordinate axes correct? Are missing cells explicit? Are fixed/random roles internally consistent? Is the covariance positive definite? Did optimization converge? Is the optimum away from a problematic boundary? Does the profile have useful curvature? Are random design variances estimable? Does the residual map still show unexplained structure? If several answers are uncertain, the model should remain a sensitivity analysis rather than the primary inferential result.
+
+## A.22 Parameter report table
+
+A useful AR1×AR1 report table should contain the fixed-effect specification, random design groups, `rho_row`, `rho_col`, spatial variance, nugget, each additional random-effect variance, REML/ML status, optimizer convergence code, boundary flag, condition number diagnostic, and profile range. Keeping these quantities together prevents a manuscript from reporting only the two correlations while omitting the design covariance that was estimated jointly.
+
+## A.23 Directional interpretation
+
+The magnitude of `rho_row` and `rho_col` must be interpreted together with field spacing. If rows are five metres apart and columns are two metres apart, equal correlation coefficients do not imply equal decay per metre. AR1×AR1 in this release is a lattice-index model. If the scientific question concerns decay per physical distance, use metric continuous-space models or respecify the geometry explicitly.
+
+## A.24 Sensitivity record
+
+When several starting values, fixed-correlation scenarios, or nugget policies are fitted, preserve them as named sensitivity analyses rather than overwriting the primary model object. A reproducible report should state whether the scientific conclusion changes under these alternatives. Stability of treatment/genotype estimates can be more informative than a tiny difference in the REML objective.
+
+## A.25 Transition to comparative modelling
+
+The 0.6.0 portfolio will treat AR1×AR1 as one candidate family among row/column, SpATS, continuous-space geostatistics, and other defensible models. The profile and diagnostic objects created here become evidence for candidate eligibility. A flat or boundary profile can down-rank confidence in the model even when it has a favorable nominal fit criterion.
+
+## A.26 Minimum numerical validation set
+
+A release validation fixture should first construct small row and column AR1 matrices by hand, verify that the package pairwise implementation matches the corresponding Kronecker representation under known ordering, and check positive definiteness for interior correlations. A second fixture should remove known cells and verify that the observed covariance equals the correct principal submatrix rather than a renumbered lattice. A third fixture should simulate a frozen Gaussian field with block variance, nugget, and known correlations, then confirm approximate parameter recovery and objective improvement near the truth. These checks test the mathematics separately from any specialist backend.
+
+## A.27 Decision statement template
+
+A concise result can state that a separable AR1×AR1 residual structure was fitted jointly with declared random design components, followed by profile and boundary diagnostics. Report the estimated correlations and variance components with uncertainty or sensitivity evidence where available. Avoid saying the model “removed spatial error” unless a defined comparison later demonstrates the relevant improvement.
+
+**Release note.** All numerical conclusions from optional backends remain subject to the local validation protocol shipped with the package. Static construction in the assembly environment does not substitute for fitting the frozen examples under R and recording backend versions, warnings, and reproducibility information.
+
+## Release 0.7.0 continuity note
+
+The analytical object created in this module can now be carried into the 0.7.0 influence and uncertainty layer without changing its original scientific meaning. Influence diagnostics operate on preserved plot identities and residual definitions, while dependence-aware bootstrap routines reuse the frozen model recipe rather than silently rebuilding a different model. This continuity is important for reproducibility: the design, estimand, covariance assumptions, and backend used here remain visible when sensitivity or resampling is performed later. Failed refits are retained as evidence about model stability, and no observation is removed automatically.

@@ -1,0 +1,404 @@
+---
+title: "agriFieldSpatial: Reporting, Reproducibility, and Validation"
+author: "agriFieldSpatial development team"
+output: rmarkdown::html_vignette
+bibliography: references.bib
+vignette: >
+  %\VignetteIndexEntry{Reporting, Reproducibility, and Validation}
+  %\VignetteEngine{knitr::rmarkdown}
+  %\VignetteEncoding{UTF-8}
+---
+
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(collapse = TRUE, comment = "#>")
+library(agriFieldSpatial)
+```
+
+# 1. Why reporting is part of the statistical contract
+
+A spatial field-trial analysis can be numerically correct and still be scientifically unreproducible if its design roles, coordinate units, covariance parameterization, seed, optional backend, or automatic routing decisions are missing from the report. Release 1.0.0 freezes the reporting contract introduced in 0.9.0: communication is extraction of an already-computed scientific object rather than a new analytical stage.
+
+`afs_report()` is deliberately conservative. It does not rerun a heavy model in order to make a table look complete. If a requested component was not computed, the report says that it is unavailable. This rule prevents a document-rendering environment from producing estimates that differ from those used to make the original scientific decision.
+
+# 2. Learning objectives
+
+The reader should be able to distinguish authoritative numeric objects from formatted representations, inspect provenance and routing logs, create a dependency-light Markdown report, understand when HTML or DOCX rendering introduces optional software requirements, archive simulation and Bayesian settings, verify file hashes, and execute the local release-validation sequence without confusing static source checks with runtime statistical validation.
+
+# 3. Reporting begins before model fitting
+
+Reproducibility starts with canonical data and design objects. `afs_data()` stores role mappings and an input hash. `AfsField` stores geometry and coordinate semantics. `AfsDesign` stores randomization roles. Fitted and simulation objects propagate these identities so a report can state what was analyzed without reconstructing roles from column names.
+
+The report should identify at least the response, units, persistent plot identifier, block/replicate variables, treatment or genotype role, coordinate system, row-column orientation when relevant, missing plots/cells, model family, estimation method, backend, convergence status, seed, uncertainty route, and routing decisions.
+
+# 4. A dependency-light Markdown report
+
+Markdown is the authoritative report source because it can be created without a document-rendering engine.
+
+```{r eval=FALSE}
+wf <- afs_workflow(
+  data = afs_wheat_grid,
+  response = "yield",
+  plot_id = "plot_id",
+  row = "row",
+  col = "col",
+  block = "block",
+  genotype = "genotype",
+  genotype_role = "fixed",
+  spatial = "recommended",
+  uncertainty = "none",
+  seed = 260901
+)
+
+manifest <- afs_report(
+  wf,
+  file = "wheat_spatial_analysis.md",
+  format = "md",
+  include_code = TRUE,
+  include_routing = TRUE,
+  include_session = TRUE
+)
+manifest
+```
+
+The manifest records the output path and a hash of the source analysis object. The report text explicitly states that analytical estimators were not rerun.
+
+# 5. Rich formats are optional rendering layers
+
+HTML and DOCX can be useful for collaborators or institutional reporting, but they are not allowed to alter the authoritative numerical result.
+
+```{r eval=FALSE}
+afs_report(wf, file = "wheat_spatial_analysis.html", format = "html")
+afs_report(wf, file = "wheat_spatial_analysis.docx", format = "docx")
+```
+
+These routes require optional reporting software such as `rmarkdown`, and DOCX formatting can additionally use `flextable` in broader reporting workflows. If an optional renderer is missing, the package reports a capability error instead of silently switching formats.
+
+# 6. The no-recomputation rule
+
+A report is a view of an analysis object. It can extract stored fixed effects, variance components, variogram parameters, prediction diagnostics, comparison metrics, bootstrap summaries, Bayesian summaries, simulation operating characteristics, or design decisions. It cannot call `afs_fit_spats()`, `afs_fit_geostat()`, `afs_bootstrap()`, `afs_bayes_spde()`, or `afs_power()` merely because one of those results is absent.
+
+This rule matters because heavy methods can be stochastic, backend-version sensitive, or computationally expensive. Recomputing during rendering would weaken provenance and can produce a manuscript whose numbers do not match the decision object reviewed by the analyst.
+
+# 7. Reporting unavailable components honestly
+
+An analysis that did not estimate PEV should not contain a PEV table with reconstructed approximations. A workflow that used no Bayesian layer should not contain posterior probability language. A design-evaluation object that did not include cost should not invent a cost ranking.
+
+`afs_report()` labels unavailable sections rather than filling gaps. This behavior is part of the package's scientific boundary.
+
+# 8. Routing logs as scientific evidence
+
+Automatic routing is only acceptable when the reason for each route remains visible. A workflow log should show which design checks passed, which spatial diagnostics triggered or failed to trigger escalation, which candidate models were attempted, which were unavailable because optional packages were missing, which fits failed, which comparison criteria were admissible, and whether the final result was a single model or an equivalent set.
+
+A user override belongs in the same log. If the analyst forces a Matérn model despite weak residual spatial evidence, the report should distinguish that user decision from an automatic recommendation.
+
+# 9. Seeds are scientific metadata
+
+Stochastic operations include permutation diagnostics, bootstrap, Bayesian sampling, conditional simulation, operating-characteristic simulation, candidate randomization, and paired future-design evaluation. The top-level seed alone may be insufficient if parallel streams or per-replicate seeds are generated. The object should retain the seed stream or a deterministic reconstruction rule.
+
+In a simulation report, a failed replicate should be reproducible from its replicate ID and seed. In an MCMC report, chain seeds and warmup semantics should be explicit. In a randomized candidate-design report, the randomization seed should be attached to the design itself.
+
+# 10. Hashes and immutable evidence
+
+`digest` is used throughout the package to create stable identifiers for scientific specifications and artifacts. A hash does not prove scientific correctness, but it can prove that a referenced file or metadata record has not changed since it was frozen.
+
+Useful hashes include input-data signature, field specification, design specification, spatial plan, fitted-object summary metadata, precomputed vignette resource, source tree, and final archive.
+
+A release manifest should distinguish the digest of the source tree from the SHA-256 of the compressed archive. Compression metadata can change an archive hash even when extracted files are identical, which is why the project uses deterministic archive construction for frozen snapshots.
+
+# 11. Static validation versus runtime validation
+
+These are different gates.
+
+**Static validation** can confirm file presence, version metadata, exported-symbol sets, signature preservation, delimiter balance, documentation/signature agreement, frozen dataset identity, reference-ledger consistency, and vignette length policy without executing R.
+
+**Runtime validation** requires R and the relevant backends. It includes package loading, `testthat`, roxygen synchronization, vignette rendering, model fitting, backend adapter tests, `R CMD build`, and `R CMD check --as-cran` on the exact tarball intended for release.
+
+A source snapshot should never be described as passing `R CMD check` when R was unavailable in the construction environment.
+
+# 12. Independent numerical fixtures
+
+A numerical fixture is useful when it tests equations independently of the R implementation. Earlier releases used Python fixtures for kriging equations, covariance construction, Henderson PEV algebra, bootstrap accounting, and Bayesian grid normalization. The 1.0.0 consolidated fixture reruns these historical checks and extends them with cross-layer release invariants.
+
+The goal is not to replace R tests. It is to provide an implementation-independent check for quantities that can be computed from frozen small examples.
+
+# 13. What to test for simulation and power
+
+A strong fixture should verify deterministic seed streams, positive-semidefinite covariance matrices, empirical moments from repeated Gaussian draws, response-family expectations, Monte Carlo standard-error equations, analytical power in a simple iid balanced special case, candidate-design incidence, paired truth IDs, exact failure accounting, and decision-rule invariance.
+
+Simulation calibration needs tolerance statements. A Monte Carlo estimate is expected to vary around truth; demanding bitwise equality of the estimate to its theoretical target would be incorrect. The seed can be frozen while acceptance is based on a scientifically chosen tolerance.
+
+# 14. Validation of Pareto and minimax rules
+
+Decision logic is especially suitable for hand-computed fixtures. A small metric table can be constructed with one dominated design, two Pareto-efficient designs, and one infeasible design. The expected Pareto set can then be checked exactly.
+
+Minimax validation should test metric direction. If power is larger-better, regret can be based on distance below the best attainable value. If cost is smaller-better, regret moves in the opposite direction. Row order must not change the selected set.
+
+Weighted utility should be invariant to row order and should use normalized metrics so units such as dollars and tonnes per hectare do not dominate merely by numerical scale. The package still retains the original metrics in the output.
+
+# 15. Reference metadata are part of release validation
+
+A package that cites methodological software should not invent authors, DOI, pages, or versions. The 1.0.0 audit consolidates the inherited double-verified article ledger and refreshes current software metadata used by the backend crosswalk.
+
+The FieldSimR article is Werner, Gemenet, and Tolhurst (2024), *Frontiers in Plant Science* 15:1330574, DOI 10.3389/fpls.2024.1330574 [@Werner2024]. The FielDHub article is Murillo, Gezan, Heilman, Walk, Aparicio, and Horsley (2021), *Journal of Open Source Software* 6(61):3122, DOI 10.21105/joss.03122 [@Murillo2021].
+
+The package-version ledger records the repository used for version verification. A project-development version is not silently substituted for the canonical CRAN version.
+
+# 16. Three agronomic reporting examples
+
+## 16.1 Wheat spatial adjustment report
+
+Start from a completed workflow object. Report field geometry, RCBD semantics, baseline model, residual spatial evidence, candidate models, comparison criteria, selected or equivalent set, genotype estimates, PEV/SED where available, and sensitivity results. Include observed-data and residual maps. If SpATS is used, retain spline settings and effective dimension. If a geostatistical model is used, retain covariance parameterization.
+
+## 16.2 Soybean bootstrap/Bayesian sensitivity report
+
+A manuscript may contain both bootstrap and Bayesian analyses. Report them in separate sections. Bootstrap model-selection frequencies use attempted/successful denominators and are not posterior probabilities. Bayesian posterior probabilities require explicit priors and diagnostics. If their conclusions agree, describe agreement at the level of the scientific conclusion, not by relabelling one framework with the terminology of the other.
+
+## 16.3 Future-design recommendation report
+
+Report the candidate-design families, field capacity, generation constraints, truth-state source, `n_sim`, paired-truth policy, operating metrics, MCSE, failed-fit rates, cost assumptions, feasibility filters, decision rule, weights if used, practical tolerance, selected set, and near-equivalent alternatives. A recommendation without the declared value judgments is incomplete.
+
+# 17. Local Windows validation sequence
+
+The project maintains a Windows validation guide under `inst/validation`. A typical release gate installs or restores required dependencies, runs package tests, regenerates documentation, renders representative vignettes, builds the source tarball, installs that tarball into a clean library, and finally runs `R CMD check --as-cran` on the exact frozen artifact.
+
+Optional engines should be tested in capability groups. A workstation without INLA or Python should still validate the dependency-light R core. A dedicated research workstation can run expert adapter tests separately.
+
+# 18. Heavy-vignette precomputation
+
+Bootstrap, Bayesian, simulation, and large model-portfolio examples can be too expensive for routine package checks. The package therefore allows developer-side precomputed objects, but each resource must retain the generating function, seed, arguments, input hash, package version, backend versions, runtime, failure counts, and output hash.
+
+A vignette should load and display the resource rather than pretending it was recomputed during rendering. The source code used to create the resource should remain in the developer workflow or `inst/extdata`/validation resources as appropriate.
+
+# 19. Reporting tables and figures
+
+A formatted table is not the authoritative estimate. The authoritative object is the numeric data frame or model component from which the table was generated. Rounding belongs to display only.
+
+Figures should show observed data when feasible, show uncertainty for estimated quantities, identify conditional versus marginal predictions, avoid misleading axes, and preserve coordinate orientation on field maps. A field heatmap that flips rows relative to the actual field should state the display convention.
+
+# 20. Session information and backend versions
+
+When `include_session=TRUE`, the report records enough session information to identify R and relevant package versions. Optional backend versions are particularly important because spatial covariance parameterizations or default optimizers can change across releases.
+
+Python is optional in `agriFieldSpatial`. If a PyMC or GSTools bridge is used, the Python interpreter/environment and package version should be captured in the backend diagnostics. A report from an R-only workflow should not contain Python environment boilerplate.
+
+# 21. Privacy and raw-data boundaries
+
+Provenance hashes should not require embedding raw confidential trial data in a report. The package can store a hash and schema metadata while leaving the actual fieldbook in its governed research location. A reproducibility bundle should distinguish shareable simulated teaching data from restricted field data.
+
+# 22. Release manifests
+
+The source-tree release manifest inventories every file except itself, storing relative path, byte size, and SHA-256. A tree digest is computed from that lexicographically sorted inventory. The self-exclusion rule avoids an impossible recursive hash dependency.
+
+Archive-level SHA-256 values are stored outside the source tree. The integrity report verifies extraction and compares every extracted member with the frozen source tree. A second deterministic rebuild should produce the same archive hashes.
+
+# 23. Common reporting failures
+
+Common failures include reporting a raw-response variogram as evidence for residual spatial dependence; omitting the randomization structure; naming a model “best” without showing equivalent candidates; reporting only successful bootstrap replicates; omitting priors from a Bayesian analysis; treating simulation power as a universal property of the design; hiding design constraints used in a recommendation; and regenerating results during manuscript rendering.
+
+Each failure removes information needed to judge the analysis.
+
+# 24. Minimum manuscript methods template
+
+A methods section should identify the experimental design and unit, field coordinates and units, baseline model, spatial-diagnostic sequence, candidate spatial structures, estimation engines, model-comparison policy, target estimands, uncertainty method, simulation truth distribution if used, number of resamples/simulations, RNG seed policy, decision rule, software versions, and validation/reproducibility resources.
+
+# 25. Minimum results template
+
+Results should begin with patterns that answer the scientific question. Report whether residual spatial structure was material, how spatial adjustment changed precision or rankings, whether uncertainty altered the preferred model/design set, and whether future-design alternatives were practically distinguishable. Tables and figures support those statements; they should not replace interpretation.
+
+# 26. Reproducibility checklist
+
+- preserve field/design semantics;
+- retain input and specification hashes;
+- record backend versions;
+- freeze random seeds/streams;
+- retain failures;
+- separate observed, fitted, predicted, and simulated quantities;
+- keep bootstrap and posterior terminology distinct;
+- report Monte Carlo precision;
+- preserve user overrides and decision weights;
+- do not rerun heavy analyses during reporting;
+- freeze final source tree before archive hashes;
+- run local R checks on the exact frozen tarball.
+
+# 27. Function guide
+
+| Task | Function | Reproducibility evidence |
+|---|---|---|
+| Orchestrate analysis | `afs_workflow()` | routing log, candidate failures, seed |
+| Produce report | `afs_report()` | source-object hash, no-recompute statement |
+| Inspect capabilities | `afs_capabilities()` | installed backend/version status |
+| Preflight workstation | `afs_doctor()` | missing capabilities and guidance |
+| Quantify resampling | `afs_bootstrap()` | replicate seeds and failures |
+| Quantify posterior | `afs_bayes_*()` | priors, diagnostics, backend metadata |
+| Evaluate future design | `afs_design_evaluate()` | paired truth IDs, MCSE, failures |
+| Recommend design | `afs_design_recommend()` | constraints, metric directions, rule, weights |
+
+
+# 28. Reporting architecture: analysis objects first, documents second
+
+A reproducible report should be a view of a completed analysis object, not a second analysis pipeline hidden inside a rendering step. This distinction is central to `afs_report()`. The function extracts results that already exist and records unavailable components as unavailable. It does not refit models to obtain a prettier table, rerun a bootstrap because an interval is missing, or launch an INLA analysis while knitting a document.
+
+The preferred architecture has three layers:
+
+1. **authoritative analysis objects**, containing numerical results, specifications, failures, hashes, and routing metadata;
+2. **report data frames and figure objects**, derived without changing the statistical model;
+3. **rendered documents**, such as Markdown, HTML, or DOCX.
+
+Only the first layer is scientific evidence. The second and third layers communicate that evidence. This hierarchy matters because a table rounded to two decimals cannot be used as the numerical source for a subsequent contrast, and a figure extracted from a report should not replace the stored model object.
+
+# 29. Provenance chain from fieldbook to release artifact
+
+A complete provenance chain should answer five questions: what data were used, how were they interpreted, what model or simulation was requested, what engine actually executed the request, and what frozen artifact contains the result.
+
+For field-trial work, useful provenance elements include:
+
+- input schema and a content hash;
+- plot identifiers and coordinate convention;
+- experimental-unit and randomization roles;
+- fixed/random declarations;
+- model formulas and covariance specifications;
+- backend name and version;
+- optimization or sampler controls;
+- seeds and random-number streams;
+- warnings and failed routes;
+- hashes of expensive precomputed resources;
+- package version and source-tree digest.
+
+The provenance chain should not require exposing confidential raw data. A governed fieldbook can remain outside the public repository while its schema, checksum, and transformation script are stored in the analysis project.
+
+# 30. Validation gates are cumulative, not interchangeable
+
+Different validation layers answer different questions. A static validator can detect missing exports, mismatched documentation, absent tests, inconsistent version strings, malformed manifests, and API drift without loading R. It cannot prove that a mixed model converges or that an optional backend returns the expected estimate.
+
+An independent numerical fixture checks mathematical identities outside the main implementation. It can verify an AR1 correlation matrix, a kriging system, a PEV identity, a Pareto rule, or a Monte Carlo accounting formula. It still does not prove that the R adapter calls an upstream package correctly.
+
+Runtime unit tests verify implementation behavior in R. Adapter tests verify translation to optional engines. Vignette rendering checks the instructional surface. `R CMD check --as-cran` checks package structure and many CRAN-facing conventions. Installation of the exact built tarball in a clean library checks that the artifact, rather than only the source directory, works.
+
+No one gate substitutes for the others. The release ledger should state explicitly which gates ran and which did not.
+
+# 31. API freeze and compatibility evidence
+
+An API freeze should be testable. For each release, the project stores a machine-readable signature ledger for public functions. A later version compares its signatures with the previous frozen release. Additive functions are acceptable under the current development plan, while removal, argument reordering, silent default changes, or changed semantics require deliberate review.
+
+Compatibility has more than one dimension. A function can keep its R signature but change scientific meaning. For example, changing a range parameter from practical range to covariance scale without changing the argument name would be a breaking scientific change even if every unit test still parses. Release notes and validation fixtures should therefore protect both syntax and parameterization semantics.
+
+S7 specification classes add another compatibility surface. Required properties, validators, and accepted value sets should remain stable unless a migration path is documented.
+
+# 32. Reproducible heavy computation
+
+Spatial bootstrap, Bayesian inference, simulation-based power, and design optimization can be too expensive for routine package checks. Precomputation is acceptable when it is transparent.
+
+A precomputed resource should carry at least:
+
+- generating script or function call;
+- input-data hash;
+- specification hash;
+- seed or seed stream;
+- number of attempted and successful replicates;
+- backend versions;
+- runtime date and platform;
+- output-object hash;
+- package source-tree digest when available.
+
+The vignette should say that the object is precomputed and show the code required to regenerate it locally. It should not use cached numerical results without provenance or imply that a multi-hour computation ran during package installation.
+
+# 33. Failure logs belong in scientific reports
+
+A model portfolio can fail asymmetrically. One covariance structure may converge in nearly every simulated trial while another fails in 20% of replicates. If only successful fits are summarized, the unstable model may look attractive precisely because its difficult cases disappeared.
+
+For this reason, reporting functions should expose attempted, successful, and failed counts for bootstrap, Bayesian grid cells, MCMC chains, design candidates, and simulation analyses. Failure messages can be grouped for readability, but they should remain recoverable.
+
+A manuscript need not print every error string. It should, however, report failure rates when they are scientifically relevant and state how failures entered the denominator. Supplementary material can contain detailed failure ledgers.
+
+# 34. Reproducible tables
+
+Publication tables should be generated from numeric objects with unrounded values. Recommended columns for model comparisons include the model identifier, engine, estimand compatibility, convergence status, comparable information criteria, residual diagnostics, precision metrics, and selection/equivalence status.
+
+For genetic estimands, distinguish BLUE, BLUP, prediction-error variance, SED, reliability, and heritability definition. A column titled simply “heritability” is insufficient when several definitions are available.
+
+For simulation studies, report estimated operating characteristics together with Monte Carlo standard errors and attempted/successful counts. For design recommendation, report feasibility status and the rule that generated the final set.
+
+Rounding should be applied only at the rendering layer. CSV or supplementary numeric tables can retain higher precision.
+
+# 35. Reproducible figures
+
+Figures should preserve the scientific scale and the distinction between observed and model-derived quantities. For field maps, the coordinate origin and row direction should be documented. For prediction surfaces, state whether the surface represents a latent spatial process, a residual correction, or the full response mean.
+
+For genotype or treatment estimates, show intervals and, when practical, observed data. Rank plots should communicate uncertainty rather than presenting a deterministic podium. Simulation figures should show distributions across truth states when a mean alone would hide worst-case behavior.
+
+A plotting function may reorder factors for display, but the underlying identifiers must remain available. Export settings, dimensions, and resolution should be recorded for final figures.
+
+# 36. Session and environment capture
+
+`sessionInfo()` is useful but not sufficient for every expert backend. A complete environment record can include R version, operating system, package versions, external repository used for INLA, Python interpreter path when reticulate is used, Python package versions, and relevant system libraries when they affect compilation or rendering.
+
+The report should remain proportional to the analysis. An R-only workflow should not include a page of Python metadata. Conversely, a PyMC result without the Python environment information is incomplete.
+
+For long-lived projects, a lockfile or dependency snapshot can complement the report. The source snapshot itself remains the authoritative package code for the release.
+
+# 37. Local validation on Windows: recommended sequence
+
+A practical Windows release sequence is:
+
+1. extract the frozen source snapshot into a clean directory;
+2. verify archive SHA-256 against the published checksum file;
+3. start a clean R session and use a dedicated library;
+4. restore or install core dependencies;
+5. install optional backends in declared capability groups;
+6. run `roxygen2` only if documentation regeneration is intentionally part of validation, then compare the resulting tree with the frozen documentation;
+7. run `testthat` for the dependency-light core;
+8. run optional adapter tests for installed engines;
+9. render lightweight vignettes and representative precomputed heavy vignettes;
+10. execute the package's numerical fixtures and compare tolerances;
+11. run `R CMD build` on the frozen source tree;
+12. install the resulting tarball into a clean library;
+13. run smoke examples against the installed package;
+14. run `R CMD check --as-cran` on the exact built tarball;
+15. preserve logs, tarball hash, session information, and any platform-specific notes.
+
+If documentation regeneration changes the frozen tree unexpectedly, the release should not be silently accepted. Either the source snapshot must be rebuilt and rehashed or the discrepancy must be resolved.
+
+# 38. Reporting experimental-design semantics
+
+A spatial analysis is not reproducible when the report lists only the covariance model. The methods section should state the experimental unit, blocking/randomization, treatment or genotype allocation, row-column geometry, repeated or destructive sampling if relevant, and whether the genetic effect was fitted as fixed or random.
+
+Spatial correction should be described after this design structure. For example, “a two-dimensional P-spline was fitted” is incomplete if the report does not state how blocks and genotypes entered the model. Likewise, a Matérn residual model should not be described without the coordinate units and range parameterization.
+
+The reporting layer can extract these roles from `AfsDesign` and routing metadata when they exist. If they are absent, it should flag the omission rather than infer randomization from column names.
+
+# 39. Separating scientific conclusions from software diagnostics
+
+Convergence warnings, effective dimension, condition numbers, R-hat, effective sample size, residual autocorrelation, and failure rates are evidence about the reliability of the computational analysis. They are not the agronomic conclusion themselves.
+
+A good report first states whether the model passed the diagnostics required for interpretation. It then reports effect estimates, prediction uncertainty, spatial gain, ranking stability, or design performance. Finally it explains the agronomic implication at the scale of the experiment.
+
+This order prevents a software metric from replacing the scientific question and prevents a biological conclusion from being presented without computational support.
+
+# 40. Supplementary material strategy
+
+Complex spatial studies often need supplementary material. Useful components include full model formulas, covariance parameter mappings, prior definitions, detailed diagnostics, candidate-design constraints, simulation truth distributions, failure ledgers, code used to generate precomputed resources, high-precision tables, and session/environment information.
+
+The main manuscript can then emphasize the design, estimands, primary comparison, uncertainty, and biological interpretation while explicitly pointing to supplementary evidence. This division improves readability without hiding essential methodological information.
+
+# 41. Final release checklist for 1.0.0
+
+Before the 1.0.0 source snapshot is considered frozen, verify:
+
+- all public functions are exported and documented;
+- previous frozen signatures are unchanged unless explicitly approved;
+- new tests exist for every new entry point;
+- each new function has at least three agronomic examples across manuals/vignettes;
+- all focused vignettes remain within the declared size range;
+- cited references are present in the verified ledger;
+- no temporary files or internal scratch artifacts remain;
+- numerical fixtures pass;
+- static validation passes;
+- release and freeze manifests describe the actual tree;
+- archive contents match the tree byte for byte;
+- deterministic rebuilds reproduce archive hashes;
+- runtime R gates are clearly listed as executed or pending.
+
+
+# 42. Final perspective
+
+Reproducibility is not a final formatting task. It is the continuity of scientific meaning from the fieldbook through design semantics, model specification, uncertainty analysis, simulation, decision rules, reports, and frozen release evidence. Release 1.0.0 freezes the complete scientific workflow while keeping runtime validation and source-snapshot validation explicitly separate.

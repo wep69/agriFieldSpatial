@@ -1,0 +1,556 @@
+---
+title: "Design-Aware Row/Column and One-Dimensional AR1 Field Models"
+output: rmarkdown::html_vignette
+vignette: >
+  %\VignetteIndexEntry{Design-Aware Row/Column and One-Dimensional AR1 Field Models}
+  %\VignetteEngine{knitr::rmarkdown}
+  %\VignetteEncoding{UTF-8}
+bibliography: references.bib
+---
+
+> **Release:** `agriFieldSpatial` 0.5.0  
+> **Scope:** executable row/column and one-dimensional AR1 field models.  
+> **Data status:** bundled datasets are frozen simulations for teaching and software validation, not field evidence.
+
+# 1. Why this vignette exists
+
+A field map can show stripes, bands, and broad gradients long before a formal spatial model is fitted. The temptation is to translate every visible pattern into a complex covariance structure. That is not the workflow used by `agriFieldSpatial`. Version 0.5.0 begins the joint field-model layer with two deliberately interpretable structures: explicit row/column effects and one-dimensional AR1 residual correlation.
+
+The scientific sequence remains:
+
+**randomization -> baseline mean structure -> residual spatial diagnosis -> plausible field structure -> diagnostics -> later model portfolio.**
+
+Row and column terms are useful when directional heterogeneity behaves like discrete field strata. AR1 is useful when residual association decays along an ordered, equally spaced sequence. They solve different problems. Neither is a generic replacement for blocks, treatment terms, or genotype effects.
+
+# 2. Learning objectives
+
+After this vignette, the reader should be able to:
+
+1. distinguish design blocks from spatial row/column effects;
+2. fit row and column as fixed or random components without discarding randomization terms;
+3. understand why one-dimensional AR1 requires ordered, regular spacing;
+4. choose the opposite field axis as the grouping unit for repeated AR1 series;
+5. inspect fitted residuals rather than interpreting spatial terms from convergence alone;
+6. recognize when AR1 should be replaced by continuous-distance covariance;
+7. preserve fixed/random declarations from `AfsDesign`;
+8. document the backend used and its validation tier;
+9. avoid using a row/column fit as evidence that AR1×AR1 or a P-spline is automatically preferable;
+10. prepare candidate models for the comparative layer introduced in 0.6.0.
+
+# 3. Functions in this module
+
+| Scientific operation | Function | Principal output |
+|---|---|---|
+| Discrete directional field effects | `afs_fit_rowcol()` | `afs_model` |
+| One-dimensional lattice correlation | `afs_fit_ar1()` | `afs_model` |
+| Residual map after adjustment | `afs_residual_map()` | `afs_map` |
+| Neighbor-based residual check | `afs_moran()` | `afs_moran` |
+| Directional trend screen | `afs_trend()` | `afs_trend` |
+| Broader diagnostic bundle | `afs_spatial_signal()` | `afs_spatial_signal` |
+
+The first two functions are new in 0.5.0. The remaining functions were introduced earlier and now become particularly useful as diagnostics of a fitted spatial field model.
+
+# 4. Start from the declared experiment
+
+```r
+library(agriFieldSpatial)
+data(afs_wheat_grid)
+
+wheat <- afs_data(
+  afs_wheat_grid,
+  response = "yield",
+  plot_id = "plot_id",
+  row = "row",
+  col = "col",
+  block = "block",
+  genotype = "genotype"
+)
+
+design <- afs_design(
+  wheat,
+  type = "rcbd",
+  block = "block",
+  genotype = "genotype",
+  fixed = "genotype",
+  random = "block"
+)
+
+afs_validate(wheat, design)
+```
+
+The model layer must respect this declaration. `genotype` is a fixed scientific target in this example and `block` is a random design component. A row/column or AR1 term is added to that experiment; it is not allowed to redefine the experiment.
+
+# 5. First establish a baseline
+
+```r
+m0 <- afs_fit_mixed(
+  yield ~ genotype,
+  wheat,
+  design = design,
+  engine = "lme4"
+)
+
+m0
+```
+
+The baseline gives the spatial model something meaningful to improve upon. Mapping the raw response alone cannot distinguish genetic contrasts, block differences, and local environmental variation.
+
+```r
+afs_residual_map(m0, wheat)
+afs_spatial_signal(m0, wheat, design = design)
+```
+
+A visible pattern is evidence for investigation, not proof of a particular covariance family.
+
+# 6. Row and column effects
+
+`afs_fit_rowcol()` provides three choices independently for each direction: `"random"`, `"fixed"`, or `"none"`.
+
+```r
+if (requireNamespace("lme4", quietly = TRUE)) {
+  m_rc <- afs_fit_rowcol(
+    yield ~ genotype,
+    wheat,
+    design,
+    row = "row",
+    col = "col",
+    row_effect = "random",
+    col_effect = "random",
+    engine = "lme4"
+  )
+}
+```
+
+Conceptually, one possible Gaussian model is
+
+\[
+y_{ijk} = \mu + g_i + b_j + r_k + c_l + \varepsilon_{ijkl},
+\]
+
+where the exact inclusion and fixed/random status of `g`, `b`, `r`, and `c` follows the declared analysis. The row and column components represent discrete variation associated with field strips. They do not imply that correlation declines smoothly with physical distance.
+
+## 6.1 Fixed row, random column
+
+A field operation may create a systematic row gradient that is more naturally represented as a fixed nuisance factor while columns remain exchangeable.
+
+```r
+if (requireNamespace("lme4", quietly = TRUE)) {
+  m_rf_cr <- afs_fit_rowcol(
+    yield ~ genotype,
+    wheat,
+    design,
+    row_effect = "fixed",
+    col_effect = "random",
+    engine = "lme4"
+  )
+}
+```
+
+This is not selected because one formulation has a smaller p-value. The status of row/column should be linked to field knowledge, replication support, estimability, and diagnostics.
+
+## 6.2 Omit an unsupported direction
+
+```r
+if (requireNamespace("lme4", quietly = TRUE)) {
+  m_row <- afs_fit_rowcol(
+    yield ~ genotype,
+    wheat,
+    design,
+    row_effect = "random",
+    col_effect = "none",
+    engine = "lme4"
+  )
+}
+```
+
+A simpler directional model remains a legitimate candidate. Version 0.5.0 does not force maximal complexity.
+
+# 7. Why blocks and rows are not synonyms
+
+A randomized block is part of the design. A field row is a coordinate or spatial grouping. They may coincide numerically in an unfortunate layout, but they have different scientific meanings.
+
+If blocks happen to span complete field rows, a row term may be redundant or weakly estimable. The correct response is not to drop the block because the spatial term looks attractive. Instead:
+
+1. inspect the layout;
+2. identify the randomization stratum;
+3. evaluate aliasing or near-confounding;
+4. fit only estimable candidates;
+5. report the limitation.
+
+`afs_design_guard_spatial()` is internal but all 0.5.0 spatial field entry points use the same principle: spatial covariance cannot replace an undefined design.
+
+# 8. One-dimensional AR1
+
+An AR1 model assumes correlation between two observations separated by lag `h` along an ordered sequence:
+
+\[
+\operatorname{Cor}(e_t,e_{t+h}) = \rho^{|h|}, \qquad |\rho| < 1.
+\]
+
+This model is natural for equally spaced plot indices along one field direction. It is not a metric-distance model for irregular coordinates.
+
+```r
+if (requireNamespace("nlme", quietly = TRUE)) {
+  m_ar_row <- afs_fit_ar1(
+    yield ~ block + genotype,
+    wheat,
+    axis = "row",
+    group = "col",
+    engine = "nlme"
+  )
+}
+```
+
+Here each column defines an independent ordered series across rows. If correlation is instead expected along columns, reverse the roles:
+
+```r
+if (requireNamespace("nlme", quietly = TRUE)) {
+  m_ar_col <- afs_fit_ar1(
+    yield ~ block + genotype,
+    wheat,
+    axis = "col",
+    group = "row",
+    engine = "nlme"
+  )
+}
+```
+
+# 9. Regularity is a scientific requirement
+
+Suppose row coordinates are `1, 2, 4, 5`. Treating those four values as adjacent AR1 levels would imply that the physical gap from 2 to 4 equals the gap from 1 to 2. `agriFieldSpatial` refuses that shortcut.
+
+```r
+bad <- data.frame(
+  plot_id = paste0("P", 1:8),
+  row = c(1, 2, 4, 5, 1, 2, 4, 5),
+  col = rep(1:2, each = 4),
+  trt = rep(c("A", "B"), 4),
+  y = seq_len(8)
+)
+
+bad_afs <- afs_data(
+  bad, "y", "plot_id",
+  row = "row", col = "col", treatment = "trt"
+)
+
+# Intentionally fails with AFS_E_AR1_GRID:
+# afs_fit_ar1(y ~ trt, bad_afs, axis = "row", group = "col")
+```
+
+For irregular physical spacing, use continuous-space covariance from the geostatistical layer rather than relabelling coordinates to make AR1 run.
+
+# 10. glmmTMB and INLA routes
+
+Version 0.5.0 recognizes multiple AR1-capable engines, but they do not all have the same validation status. The `nlme` route is the primary Gaussian Tier-1 implementation. The `glmmTMB` route is useful when it aligns with a broader non-Gaussian workflow and uses explicit unit-spaced factor levels. INLA AR1 remains validation-gated in this release rather than being exposed through an unverified translation.
+
+```r
+afs_capabilities()[afs_capabilities()$feature %in%
+  c("ar1_1d", "spatial_glmm"), ]
+```
+
+The capability table separates `feature_implemented`, `backend_available`, and `ready`. An installed backend is not itself proof that a particular adapter has passed the package's validation tier.
+
+# 11. Diagnose residual structure after fitting
+
+A spatial model should leave less unexplained structure without distorting the scientific mean model.
+
+```r
+if (exists("m_rc")) {
+  afs_residual_map(m_rc, wheat)
+  afs_moran(m_rc, method = "rook", permutations = 999, seed = 260831)
+}
+```
+
+The questions are:
+
+- Is directional structure reduced?
+- Are localized patches still visible?
+- Is a broad trend left in the residuals?
+- Did convergence or a boundary variance occur?
+- Did fixed/genotype estimates change substantially?
+- Is that change scientifically plausible or a sign of spatial confounding?
+
+Version 0.5.0 does not yet convert these answers into an automatic winner. That portfolio belongs to 0.6.0.
+
+# 12. Three agronomic workflows
+
+## 12.1 Wheat genotype trial
+
+Use row/column random effects as a discrete field correction while genotype remains fixed and blocks remain random. Compare residual maps with the design-aware baseline. Escalate to AR1×AR1 or SpATS only if the remaining structure and field geometry justify it.
+
+## 12.2 Maize nitrogen trial
+
+For a smaller RCBD, the number of rows or columns may be too limited to estimate several variance components reliably. A fixed directional nuisance term or no spatial extension can be preferable. Quantitative nitrogen response must be modelled adequately before residual spatial diagnosis; an unmodelled dose curve must not be mistaken for a field gradient.
+
+## 12.3 Disease counts along crop rows
+
+A disease-count response may display association along planting rows. Gaussian `nlme` AR1 is not the correct response model for counts. The appropriate escalation is `afs_fit_spatial_glmm()` with a supported non-Gaussian family, not transformation of the count solely to access a Gaussian AR1 routine.
+
+# 13. Interpreting rho
+
+An estimated `rho` near zero suggests weak lag-one residual association under the fitted mean structure. A large positive value implies persistent local similarity. A negative value implies alternation and should trigger scrutiny of field operations, coding, and model adequacy.
+
+A value near `|rho| = 1` is not automatically evidence of extremely strong spatial dependence. It can indicate a boundary problem, insufficient replication, confounding, or a covariance structure trying to absorb an omitted mean trend. Boundary estimates must be reported.
+
+# 14. What row/column and AR1 do not answer
+
+These models do not estimate:
+
+- a two-dimensional nonseparable covariance surface;
+- anisotropy in metric coordinates;
+- a smooth P-spline field trend;
+- a continuous Matérn field;
+- generalized heritability or PEV-based precision gain;
+- model-selection uncertainty.
+
+Those scientific targets require different modules.
+
+# 15. Backend-neutral reporting
+
+A report should state:
+
+| Item | Minimum report |
+|---|---|
+| Design | experimental unit, randomization, block structure |
+| Spatial structure | row/column or AR1, direction, grouping |
+| Coordinate semantics | ordered index or metric distance |
+| Fixed effects | scientific estimands retained |
+| Random effects | declared design effects and added field effects |
+| Engine | package and route actually used |
+| Estimation | ML/REML and relevant controls |
+| Diagnostics | convergence, boundary, residual spatial pattern |
+| Limitation | untested alternatives and support limitations |
+
+# 16. Common mistakes
+
+**Mistake 1: replacing blocks by rows.** Blocks arise from randomization; rows arise from geometry.
+
+**Mistake 2: forcing AR1 onto irregular distances.** Use continuous-space covariance when spacing is not unit-regular.
+
+**Mistake 3: interpreting `rho` before checking the mean model.** Omitted treatment trends can inflate apparent residual dependence.
+
+**Mistake 4: choosing random versus fixed row by whichever gives a preferred treatment test.** The choice must be scientifically and statistically defensible.
+
+**Mistake 5: assuming an installed backend is validated.** Inspect `afs_capabilities()` and the release tier.
+
+# 17. Suggested diagnostic sequence
+
+```r
+# 1. Design-aware baseline
+m0 <- afs_fit_baseline(wheat, design)
+
+# 2. Residual field evidence
+afs_spatial_signal(m0, wheat, design = design)
+
+# 3. Discrete row/column candidate
+# m_rc <- afs_fit_rowcol(...)
+
+# 4. One-dimensional AR1 candidate when geometry supports it
+# m_ar <- afs_fit_ar1(...)
+
+# 5. Re-map residuals; do not rank automatically in 0.5.0
+# afs_residual_map(m_rc, wheat)
+```
+
+# 18. Classroom discussion prompts
+
+1. If a block coincides exactly with four adjacent rows, what parts of block and row effects are distinguishable?
+2. Why can a treatment gradient create apparent AR1 correlation in raw observations?
+3. When would a fixed row effect be more interpretable than a random row effect?
+4. Why is `row = 1,2,4,5` not a valid unit-spaced AR1 index without additional scientific justification?
+5. What evidence would make you move from one-dimensional AR1 to AR1×AR1?
+
+# 19. Reproducibility checklist
+
+- [ ] Canonical plot IDs preserved.
+- [ ] Row/column roles declared explicitly.
+- [ ] Randomization represented before spatial terms.
+- [ ] Fixed/random treatment or genotype role recorded.
+- [ ] AR1 coordinate spacing checked.
+- [ ] AR1 grouping variable reported.
+- [ ] Backend and version recorded.
+- [ ] REML/ML setting reported.
+- [ ] Boundary/convergence diagnostics retained.
+- [ ] Residual map inspected after fitting.
+- [ ] No automatic superiority claim made in 0.5.0.
+
+# 20. Compact starter script
+
+```r
+library(agriFieldSpatial)
+data(afs_wheat_grid)
+
+wheat <- afs_data(
+  afs_wheat_grid, "yield", "plot_id",
+  row = "row", col = "col",
+  block = "block", genotype = "genotype"
+)
+
+design <- afs_design(
+  wheat, "rcbd",
+  block = "block", genotype = "genotype",
+  fixed = "genotype", random = "block"
+)
+
+baseline <- afs_fit_baseline(wheat, design)
+afs_spatial_signal(baseline, wheat, design = design)
+
+if (requireNamespace("lme4", quietly = TRUE)) {
+  rowcol <- afs_fit_rowcol(
+    yield ~ genotype, wheat, design,
+    row_effect = "random", col_effect = "random"
+  )
+  afs_residual_map(rowcol, wheat)
+}
+
+if (requireNamespace("nlme", quietly = TRUE)) {
+  ar1row <- afs_fit_ar1(
+    yield ~ block + genotype,
+    wheat, axis = "row", group = "col",
+    engine = "nlme"
+  )
+  afs_residual_map(ar1row, wheat)
+}
+```
+
+# Final perspective
+
+Row/column effects and one-dimensional AR1 are valuable because their assumptions can be explained in field terms. Their simplicity is an advantage when it matches the experiment. The objective of 0.5.0 is not to make every field trial spatially complex; it is to make the first joint spatial extensions explicit, design-aware, diagnosable, and ready for later comparison without erasing the logic of randomization.
+
+# Appendix A. Deeper implementation guide
+
+## A.1 What `afs_fit_rowcol()` actually adds
+
+The wrapper begins with the fixed formula supplied by the analyst and the fixed/random policy stored in `AfsDesign`. If a row or column effect is requested as fixed, it is appended explicitly as a factor term. If it is requested as random, it is represented through the selected mixed-model engine together with the random factors already declared by the experiment. This separation matters because `block`, `row`, and `col` can all appear in the same dataset while representing different sources of variation.
+
+The returned `afs_model` stores the augmented formula, engine, REML setting, routing log, data/design hashes, and residual adapter. This means subsequent calls to `afs_residual_map()` or `afs_moran()` operate on the exact fit rather than reconstructing a model from printed output.
+
+## A.2 A practical fixed/random decision table
+
+| Field circumstance | Plausible representation | Main caution |
+|---|---|---|
+| Few known drainage bands | fixed row/column factor | consumes degrees of freedom |
+| Many exchangeable field strips | random row/column effect | variance may hit boundary |
+| Smooth directional dependence | AR1 rather than exchangeable strips | requires regular ordering |
+| Irregular metric locations | continuous-space covariance | do not relabel as unit-spaced AR1 |
+| Design block coincides with spatial band | design term first | confounding may limit separation |
+| No residual directional evidence | omit spatial direction | complexity is not mandatory |
+
+This table is a starting point, not an automatic router. A known irrigation manifold may justify a fixed direction even when a random formulation has a slightly better likelihood.
+
+## A.3 Intercept and coding
+
+When row or column is fixed, treatment contrasts depend on the model matrix coding used by R. The scientific estimand should therefore be expressed through marginal means or contrasts in later reporting rather than interpreted from whichever dummy coefficient is printed first. Random row/column effects instead enter through variance components and do not generate a coefficient for each level in the fixed-effect table.
+
+For teaching, it is useful to show both formulations on the same small field and ask what changes: the fitted mean surface, degrees of freedom, shrinkage of row/column levels, and interpretation of uncertainty.
+
+## A.4 What one-dimensional AR1 groups mean
+
+An AR1 correlation is defined within an ordered series. In a two-dimensional field, choosing `axis = "row"` usually means that observations are ordered by row *within each column*. The opposite coordinate therefore identifies independent series. If `group = NULL`, the analyst must be certain that the data form one scientifically meaningful sequence rather than several disconnected lines concatenated in data order.
+
+The package does not use row order in the data frame as the spatial order. It constructs explicit coordinate levels. Sorting the spreadsheet differently must not change the estimated covariance.
+
+## A.5 Equal spacing versus equal labels
+
+The AR1 requirement is about equal step size, not consecutive integers specifically. Coordinates `10, 20, 30, 40` are regularly spaced and can be mapped to unit lags after the common step is recognized. Coordinates `10, 20, 50, 60` are not. A continuous-time exponential correlation can model irregular distance, but that is not the same scientific structure as lattice AR1.
+
+This distinction becomes important when field rows are physically separated by service alleys or when plot lengths differ across sections.
+
+## A.6 Negative rho as a diagnostic clue
+
+A negative lag-one estimate can be mathematically valid. Agronomically, it may occur when high and low residuals alternate because of paired management passes, border competition, systematic sampling, or an overfitted mean trend. Before reporting negative correlation as a biological field property, inspect the allocation map and operational history. The package retains the sign and does not silently truncate it.
+
+## A.7 Boundary variance in row/column models
+
+A variance estimate near zero can indicate that a requested random row or column component is unsupported after block and treatment effects are accounted for. It can also arise from too few levels. The correct response is to report the boundary behavior, assess whether the simpler model is scientifically acceptable, and avoid presenting the zero estimate as evidence that the field is spatially homogeneous in every sense.
+
+A zero exchangeable row variance does not rule out smooth or distance-based spatial structure.
+
+## A.8 Residual map interpretation
+
+A good residual map is not necessarily visually random at every scale. Small local clusters can occur by chance. Diagnostic interpretation combines the map with quantitative neighborhood statistics, model assumptions, and replication. Conversely, a visually attractive residual map does not validate treatment standard errors if the covariance model is poorly estimated.
+
+Use the same scale and field orientation when placing baseline and spatial residual maps side by side. Changing palettes or axes can exaggerate apparent improvement.
+
+## A.9 Design-adjusted trend after row/column fitting
+
+A residual directional trend remaining after exchangeable row/column effects suggests that the discrete model may be too coarse. `afs_trend()` can be applied to the fitted residuals to check linear or quadratic directional structure. A strong smooth trend can motivate SpATS or continuous-space alternatives. The trend diagnostic is exploratory; it should not be iteratively used to add polynomial terms until all residual patterns disappear.
+
+## A.10 Small-trial behavior
+
+In small agronomic experiments, a full row + column + block random structure can contain more variance components than the data meaningfully support. This is especially relevant in four-block treatment trials with only a few field rows. A simpler design-only model can be more reliable than a spatial model with unstable variance estimates. Spatial analysis is not automatically synonymous with more parameters.
+
+## A.11 Example: maize nitrogen experiment
+
+Imagine four blocks, six nitrogen levels, and plots laid out in two long field strips. The nitrogen effect should first be represented adequately, often with a quantitative trend or curve when that is the scientific question. If nitrogen is instead treated as unrelated categories solely for the spatial screen, that should be documented. After fitting the mean structure, inspect whether residuals vary systematically along the long strip. A one-dimensional AR1 candidate may be plausible if spacing is regular. If the residual pattern is a broad monotonic gradient, a fixed trend or smooth surface can be more interpretable. If there is little remaining structure, retain the non-spatial model.
+
+## A.12 Example: wheat breeding grid
+
+For a large genotype grid, block random effects and fixed genotype effects form the baseline. Exchangeable row/column random effects can absorb discrete field strips while retaining randomized blocks. The analyst should compare the spatial support of genotypes: if some genotypes occur only in one region, genotype and field effects may be weakly separable. After fitting, map residuals and inspect the size of row/column variance components. A later 0.6.0 portfolio can compare PEV or SED, but 0.5.0 should stop at transparent fit and diagnostics.
+
+## A.13 Example: disease assessment by crop line
+
+Suppose disease is measured as the number of infected plants out of 20 per plot. A Gaussian row/column model on the proportion is not automatically justified. The design lesson from this vignette remains useful, but the response model should be binomial. `afs_fit_spatial_glmm()` can then represent block and treatment along with a suitable spatial structure. This illustrates why covariance choice cannot be separated from response distribution.
+
+## A.14 Model object audit
+
+For any fitted row/column or AR1 model, an audit should be able to answer:
+
+```text
+Which plots entered the fit?
+Which formula represented the scientific mean?
+Which roles were fixed and random?
+Which row/column structure was added?
+Which engine was used?
+Was REML used?
+What convergence/boundary diagnostics were returned?
+How were residuals defined for later maps?
+```
+
+If one of these cannot be recovered from the object or analysis log, the workflow is not yet reproducible enough for a release result.
+
+## A.15 Why model selection waits until 0.6.0
+
+A row/column model fitted by `lme4`, an AR1 model fitted by `nlme`, and a P-spline fitted by SpATS do not automatically produce directly comparable objective values. Even AIC can be inappropriate when likelihood definitions, fixed effects, or estimation modes differ. Therefore 0.5.0 focuses on fitting each candidate correctly. The next release will harmonize only criteria that have a defensible cross-model interpretation and will retain equivalence sets rather than forcing a winner.
+
+## A.16 Suggested analysis record
+
+For each candidate create a compact record containing model ID, scientific reason for inclusion, design terms, coordinate semantics, engine/version, convergence status, variance/correlation parameters, residual diagnostic summary, and any warning. This record becomes the input to the later routing log. It also makes manuscript review easier because the analyst can explain why each spatial model was considered.
+
+## A.17 Final checklist for this module
+
+Before moving to AR1×AR1 or P-splines, confirm that the baseline mean is adequate, the design is still represented, coordinate order is correct, every random component has enough levels for estimation, AR1 spacing is regular, and residual evidence actually motivates further spatial complexity. A model should advance through the workflow because it solves a documented problem, not because it is available in the package.
+
+## A.18 Argument-level audit for row/column models
+
+For `afs_fit_rowcol()`, the analysis record should keep the original `formula`, the canonical `data` hash, the `AfsDesign` hash, the coordinate roles used as row/column, the status of each direction (`fixed`, `random`, or `none`), the selected engine, and the REML setting. A later user should be able to determine whether a row effect entered the fixed model matrix or the random-effect covariance without reverse-engineering backend syntax.
+
+## A.19 Argument-level audit for AR1
+
+For `afs_fit_ar1()`, record the scientific axis, the actual coordinate column, the grouping variable, engine, REML status, estimated correlation, and ordering diagnostics. This is particularly important when the displayed field orientation differs from data acquisition order. The fitted correlation belongs to the declared coordinate axis, not to spreadsheet row order.
+
+## A.20 Sensitivity to field orientation
+
+If field maps are rotated for publication, keep the scientific row/column definition unchanged in the model metadata. Rotating a figure 90 degrees should not relabel `rho_row` as `rho_col`. Orientation belongs to the geometry contract and should be stated when directional interpretation is important.
+
+## A.21 Transition to 0.6.0
+
+The output of this module is a set of valid, diagnosed candidate fits. The next release will compare candidates only after reconciling estimands, likelihood comparability, prediction targets, and uncertainty summaries. Until then, a careful analyst can report that several spatial representations were examined and describe how the substantive treatment/genotype conclusions changed, without manufacturing a single automatic score.
+
+## A.22 Minimum numerical validation set
+
+For developer validation, use a hand-built regular grid where row and column variance patterns are known, then a simulated AR1 sequence with frozen `rho`, and finally the package wheat fixture. Verify that changing the physical ordering while retaining coordinate labels does not change the fitted structure, that irregular coordinates trigger the stable grid error, and that residuals align with original plot IDs. For optional engines, compare fixed-effect estimates and variance/correlation parameters under equivalent formulations rather than demanding identical internal object layouts.
+
+## A.23 Decision statement template
+
+A defensible analysis note can read: “After fitting the randomized-design baseline, residual maps suggested directional field structure. We therefore fitted exchangeable row/column and regular-lattice AR1 candidates while retaining the original block and genotype terms. Candidate diagnostics were inspected for convergence, boundary estimates, coordinate regularity, and remaining residual spatial association. No automatic cross-paradigm ranking was applied in release 0.5.0.” This wording describes what was actually done without implying that spatial adjustment guarantees greater precision.
+
+**Release note.** All numerical conclusions from optional backends remain subject to the local validation protocol shipped with the package. Static construction in the assembly environment does not substitute for fitting the frozen examples under R and recording backend versions, warnings, and reproducibility information.
+
+## Release 0.7.0 continuity note
+
+The analytical object created in this module can now be carried into the 0.7.0 influence and uncertainty layer without changing its original scientific meaning. Influence diagnostics operate on preserved plot identities and residual definitions, while dependence-aware bootstrap routines reuse the frozen model recipe rather than silently rebuilding a different model. This continuity is important for reproducibility: the design, estimand, covariance assumptions, and backend used here remain visible when sensitivity or resampling is performed later. Failed refits are retained as evidence about model stability, and no observation is removed automatically.
+
+### 1.0.0 continuity note
+
+In the frozen 1.0.0 workflow, row and column terms remain design-aware intermediate models rather than automatic evidence that a smooth or geostatistical surface is required. Their role is especially useful as a transparent benchmark: they can absorb coarse field-direction variation while leaving the analyst able to inspect whether finer residual dependence remains. The model should therefore be interpreted together with the randomization, residual map, spatial diagnostics, treatment/genotype estimands, and the comparison scorecard rather than from a single information criterion.
