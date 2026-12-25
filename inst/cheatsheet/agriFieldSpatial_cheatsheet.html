@@ -1,0 +1,562 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>agriFieldSpatial cheatsheet — 1.1.0</title><style>
+:root{--deep:#2E6B34;--moss:#2E6B34;--sage:#EAF2DC;--cream:#F7F3E8;--ochre:#8A5A2B;
+--ink:#1E2B1F;--muted:#4A5A4C;--line:#D8CFB8;--code:#EAF2DC;--card:#FFFDF6}
+*{box-sizing:border-box}
+body{margin:0;background:var(--cream);color:var(--ink);
+ font:18px/1.45 "Noto Sans","DejaVu Sans",system-ui,sans-serif}
+.wrap{max-width:1260px;margin:0 auto;padding:0 28px 48px}
+.hero{background:var(--deep);color:#f2f5ee;margin:0 -28px;padding:38px 40px 30px;position:relative;overflow:hidden}
+.hero::after{content:"";position:absolute;inset:0;pointer-events:none;opacity:.16;
+ background:repeating-linear-gradient(0deg,transparent 0 34px,#fff 34px 35px),
+ repeating-linear-gradient(90deg,transparent 0 34px,#fff 34px 35px)}
+.hero>*{position:relative;z-index:1}
+.eyebrow{letter-spacing:.18em;text-transform:uppercase;font-size:.72em;color:#EAF2DC;margin:0 0 6px}
+.hero h1{margin:0;font-size:2.5em;line-height:1.05;font-weight:800}
+.hero h1 .thin{font-weight:300;color:#EAF2DC}
+.hero p.sub{max-width:52em;margin:12px 0 18px;color:#F7F3E8}
+.pills{display:flex;flex-wrap:wrap;gap:8px}
+.pill{border:1px solid #7fa383;border-radius:999px;padding:3px 13px;font-size:.82em;background:rgba(255,255,255,.08)}
+.pill b{color:#D9A441}
+.flow{display:flex;flex-wrap:wrap;gap:0;margin:26px 0 6px;align-items:stretch}
+.step{flex:1 1 140px;background:var(--card);border:1px solid var(--line);border-left:5px solid var(--moss);
+ padding:10px 14px;margin:0 18px 10px 0;position:relative;border-radius:6px}
+.step:not(:last-child)::after{content:"›";position:absolute;right:-16px;top:50%;transform:translateY(-50%);
+ font-size:1.3em;color:var(--ochre);font-weight:700}
+.step b{display:block;color:var(--deep);font-size:.95em}
+.step span{font-size:.8em;color:var(--muted)}
+.cols{display:grid;grid-template-columns:1.25fr 1fr;gap:18px;margin:14px 0 8px}
+.panel{background:var(--card);border:1px solid var(--line);border-radius:8px;padding:16px 20px}
+.panel h3{margin:0 0 10px;color:var(--deep);font-size:1.02em}
+.panel pre{margin:0;background:var(--code);border-radius:6px;padding:12px 14px;overflow-x:auto;
+ font:15px/1.5 "DejaVu Sans Mono",monospace}
+.panel ul{margin:0;padding-left:1.15em}.panel li{margin:5px 0;font-size:.92em}
+nav.toc{display:flex;flex-wrap:wrap;gap:7px;margin:20px 0 4px}
+nav.toc a{color:var(--deep);text-decoration:none;background:var(--sage);border-radius:999px;
+ padding:4px 13px;font-size:.82em;font-weight:600}
+nav.toc a:hover{background:#c9dcc9}
+.sheet{margin-top:10px}
+.row{display:grid;grid-template-columns:1fr 1fr;gap:14px;margin-top:14px}
+.mod-head{display:flex;margin-top:30px;gap:16px;align-items:center;background:linear-gradient(90deg,var(--deep),var(--moss));
+ color:#f2f5ee;border-radius:8px;padding:13px 20px}
+.mod-num{font-size:1.7em;font-weight:800;color:#D9A441;line-height:1}
+.mod-head h2{margin:0;font-size:1.28em;line-height:1.15}
+.mod-head p{margin:3px 0 0;color:#EAF2DC;font-size:.86em}
+.mod-count{margin-left:auto;white-space:nowrap;border:1px solid #7fa383;border-radius:999px;
+ padding:3px 12px;font-size:.8em}
+.card{background:var(--card);border:1px solid var(--line);border-top:4px solid var(--moss);
+ border-radius:8px;padding:13px 16px 12px}
+.card-head{display:flex;align-items:center;gap:10px}
+.fname{font:700 1.02em "DejaVu Sans Mono",monospace;color:var(--deep)}
+.badge{margin-left:auto;white-space:nowrap;font-size:.7em;font-weight:700;letter-spacing:.04em;
+ border-radius:999px;padding:2px 10px;background:var(--sage);color:var(--deep)}
+.badge.s7{background:#f3e3bd;color:#6d4c0d}
+.badge.gen{background:#dbe7f0;color:#274b63}
+.fdesc b{color:var(--ink)}
+.sig{margin-top:7px}
+.sig{display:block;background:var(--code);border-radius:6px;padding:8px 11px;
+ font:15px/1.45 "DejaVu Sans Mono",monospace;overflow-wrap:anywhere}
+.fdesc{margin:8px 0 0;color:var(--muted);font-size:.9em}
+.index{margin-top:38px;background:var(--card);border:1px solid var(--line);border-radius:8px;padding:18px 22px}
+.index h2{margin:0 0 12px;color:var(--deep);font-size:1.15em}
+.index .names{display:grid;grid-template-columns:repeat(3,1fr);gap:3px 22px}
+.index a{color:var(--ink);text-decoration:none;font-size:.86em}
+.index a:hover{color:var(--moss);text-decoration:underline}
+footer{margin-top:26px;color:var(--muted);font-size:.82em;border-top:2px solid var(--line);padding-top:12px}
+@media screen and (max-width:880px){.row,.cols{grid-template-columns:1fr}.index .names{grid-template-columns:1fr 1fr}}
+@page{size:A4;margin:10mm 10mm 13mm;
+ @bottom-left{content:"agriFieldSpatial cheatsheet · Scheme A · Parcela & Grade";font:9pt "Noto Sans",sans-serif;color:#57665c}
+ @bottom-right{content:"Page " counter(page) " of " counter(pages);font:9pt "Noto Sans",sans-serif;color:#57665c}}
+@media print{
+ body{font-size:11.5pt;background:#fff;-webkit-print-color-adjust:exact;print-color-adjust:exact}
+ .wrap{max-width:none;padding:0}
+ .hero{margin:0;padding:18pt 22pt 14pt;border-radius:8px}
+ .hero h1{font-size:27pt}.hero p.sub{font-size:11.5pt}
+ nav.toc{display:none}
+ .flow{margin-top:13pt}.step{margin-bottom:6pt;padding:7pt 10pt}.step span{font-size:9.5pt}
+ .panel{padding:11pt 14pt}.panel pre{font-size:9pt;line-height:1.42;white-space:pre-wrap}.panel li{font-size:10.2pt;margin:3pt 0}
+ .mod-head{break-after:avoid;padding:9pt 14pt}
+ .cols{display:flex;gap:12pt;margin-top:8pt}.panel{flex:1 1 0}
+ .sheet{margin-top:0}
+ .row{display:flex;gap:8pt;margin-top:8pt;break-inside:avoid}
+ .row .card{flex:0 1 calc(50% - 4pt)}
+ .mod-head{margin:13pt 0 0;break-after:avoid;padding:7pt 13pt}.mod-head h2{font-size:13.5pt}.mod-head p{font-size:9.8pt}.mod-num{font-size:17pt}
+ .card{break-inside:avoid;padding:7pt 10pt 7pt;margin-bottom:0}
+ .sig{font-size:8.7pt;line-height:1.34;padding:5pt 7pt;margin-top:5pt}
+ .fdesc{font-size:10.2pt;line-height:1.36;margin-top:6pt}
+ .index{break-before:page}
+ .index .names{display:flex;flex-wrap:wrap;gap:2pt 18pt}.index a{flex:1 1 28%}
+ a{color:inherit}
+}
+</style></head>
+<body><div class="wrap">
+<header class="hero">
+ <p class="eyebrow">Cheatsheet · Design-aware spatial workflows for agricultural field experiments</p>
+ <h1>agri<span class="thin">Field</span>Spatial</h1>
+ <p class="sub">From canonical field data and design semantics to variography, kriging, AR1×AR1 and
+ P-spline engines, BLUE/BLUP estimands, bootstrap and Bayesian uncertainty, and future-design
+ recommendation — every exported function, with its exact signature.</p>
+ <div class="pills">
+  <span class="pill">Version <b>1.1.0</b></span>
+  <span class="pill"><b>92</b> exports · 0 omitted</span>
+  <span class="pill"><b>105</b> S3 methods (print 44 · tidy 17 · glance 18 · autoplot 13 · plot 13)</span>
+  <span class="pill">MIT licence</span>
+  <span class="pill">github.com/wep69/agriFieldSpatial</span>
+ </div>
+</header>
+
+<div class="flow">
+ <div class="step"><b>1 · Declare</b><span>afs_data → afs_layout / afs_design → afs_validate → afs_plan</span></div>
+ <div class="step"><b>2 · Diagnose</b><span>field maps, trend, Moran, residual signal</span></div>
+ <div class="step"><b>3 · Baseline</b><span>design-aware non-spatial reference first</span></div>
+ <div class="step"><b>4 · Model</b><span>variogram → kriging / AR1×AR1 / SpATS / SPDE</span></div>
+ <div class="step"><b>5 · Compare</b><span>portfolio, precision gain, BLUE/BLUP, ranks</span></div>
+ <div class="step"><b>6 · Quantify &amp; design</b><span>bootstrap, Bayes, power, next trial</span></div>
+</div>
+
+<div class="cols">
+ <div class="panel"><h3>Quick start</h3><pre>library(agriFieldSpatial)
+data(afs_wheat_grid)  # simulated teaching data
+trial &lt;- afs_wheat_grid; trial$plot &lt;- trial$plot_id
+dat &lt;- afs_data(trial, "yield", "plot", row = "row",
+  col = "col", block = "block", genotype = "genotype")
+des &lt;- afs_design(dat, type = "rcbd")
+afs_validate(dat, des, level = "full")
+plan &lt;- afs_plan(dat, des, goal = "selection")
+base &lt;- afs_fit_baseline(dat, des, yield ~ genotype)
+fit  &lt;- afs_fit_ar1xar1(yield ~ genotype, dat, des)
+afs_compare(base, fit, baseline = base)
+afs_blue(fit)
+afs_rank_stability(base = afs_blue(base),
+                   fit = afs_blue(fit))
+afs_report(fit, "report.html", format = "html")</pre></div>
+ <div class="panel"><h3>Reading this sheet · guardrails</h3><ul>
+  <li><b>Signatures are exact</b> — generated from <code>formals()</code>; defaults shown are the package defaults.</li>
+  <li><b>Badges:</b> gold = S7 specification class · blue = generic/re-export with method count · green = argument count.</li>
+  <li>Design semantics are declared, never guessed; undeclared units are shown as undeclared.</li>
+  <li>Raw-response variography is exploratory — model selection uses baseline residuals.</li>
+  <li>Outliers are flagged, never deleted automatically; intervals always carry level, type and source.</li>
+  <li>PEV is never replaced by genetic variance; heritability is always labelled by definition.</li>
+ </ul></div>
+</div>
+
+<nav class="toc"><a href="#mod-1">1. S7 specification classes</a><a href="#mod-2">2. Data, layout &amp; design semantics</a><a href="#mod-3">3. Field maps &amp; spatial diagnostics</a><a href="#mod-4">4. Design-aware baselines</a><a href="#mod-5">5. Variography &amp; anisotropy</a><a href="#mod-6">6. Kriging &amp; geostatistics</a><a href="#mod-7">7. Spatial model engines</a><a href="#mod-8">8. Comparison &amp; genetic estimands</a><a href="#mod-9">9. Influence &amp; robustness</a><a href="#mod-10">10. Bootstrap uncertainty</a><a href="#mod-11">11. Bayesian analysis &amp; calibration</a><a href="#mod-12">12. Simulation, power &amp; future design</a><a href="#mod-13">13. Workflow, reporting &amp; presentation</a></nav>
+<main class="sheet"><header class="mod-head" id="mod-1"><span class="mod-num">01</span>
+    <div><h2>S7 specification classes</h2><p>Validated, frozen scientific specifications. Large fitted results stay S3 for interoperability.</p></div>
+    <span class="mod-count">8 exports</span></header>
+  <div class="row"><article class="card" data-export="AfsField" id="fn-AfsField">
+  <div class="card-head"><code class="fname">AfsField</code><span class="badge s7">S7 spec</span></div>
+  <code class="sig">AfsField(field_id = character(0), <wbr>row = NULL, <wbr>col = NULL, <wbr>x = NULL, <wbr>y = NULL, <wbr>plot_width = NULL, <wbr>plot_length = NULL, <wbr>coordinate_units = NULL, <wbr>orientation = NULL, <wbr>crs = NULL, <wbr>missing_cells = NULL, <wbr>metadata = NULL)</code>
+  <p class="fdesc"><b>S7 specification class.</b> Field identity and geometry: rows/columns or metric coordinates, plot size, units, orientation, CRS, missing cells.</p>
+</article><article class="card" data-export="AfsDesign" id="fn-AfsDesign">
+  <div class="card-head"><code class="fname">AfsDesign</code><span class="badge s7">S7 spec</span></div>
+  <code class="sig">AfsDesign(type = character(0), <wbr>plot_id = character(0), <wbr>experimental_unit = character(0), <wbr>block = NULL, <wbr>replicate = NULL, <wbr>treatment = NULL, <wbr>genotype = NULL, <wbr>check = NULL, <wbr>subplot = NULL, <wbr>whole_plot = NULL, <wbr>roles = NULL, <wbr>randomization = NULL, <wbr>fixed_random_policy = NULL, <wbr>metadata = NULL)</code>
+  <p class="fdesc"><b>S7 specification class.</b> Experimental design semantics: design type, treatment/genotype, blocks, replicates, checks and error strata.</p>
+</article></div><div class="row"><article class="card" data-export="AfsSpatialPlan" id="fn-AfsSpatialPlan">
+  <div class="card-head"><code class="fname">AfsSpatialPlan</code><span class="badge s7">S7 spec</span></div>
+  <code class="sig">AfsSpatialPlan(baseline_spec = NULL, <wbr>diagnostic_spec = NULL, <wbr>variogram_spec = NULL, <wbr>model_specs = NULL, <wbr>comparison_spec = NULL, <wbr>uncertainty_spec = NULL, <wbr>prediction_spec = NULL, <wbr>seed = NULL, <wbr>strict = NULL, <wbr>metadata = NULL)</code>
+  <p class="fdesc"><b>S7 specification class.</b> Frozen analysis plan: response, fixed/random terms, spatial candidates, estimands and decision rules.</p>
+</article><article class="card" data-export="AfsVariogramSpec" id="fn-AfsVariogramSpec">
+  <div class="card-head"><code class="fname">AfsVariogramSpec</code><span class="badge s7">S7 spec</span></div>
+  <code class="sig">AfsVariogramSpec(family = NULL, <wbr>estimator = NULL, <wbr>cutoff = NULL, <wbr>width = NULL, <wbr>lag_definition = NULL, <wbr>direction = NULL, <wbr>tolerance = NULL, <wbr>nugget_policy = NULL, <wbr>anisotropy = NULL, <wbr>nested_components = NULL, <wbr>fit_method = NULL, <wbr>selection_metrics = NULL, <wbr>kriging_admissibility = NULL, <wbr>backend = NULL, <wbr>parameterization = NULL, <wbr>metadata = NULL)</code>
+  <p class="fdesc"><b>S7 specification class.</b> Variogram specification: family, estimator, lags/cutoff, directions, anisotropy and backend choices.</p>
+</article></div><div class="row"><article class="card" data-export="AfsModelSpec" id="fn-AfsModelSpec">
+  <div class="card-head"><code class="fname">AfsModelSpec</code><span class="badge s7">S7 spec</span></div>
+  <code class="sig">AfsModelSpec(model_id = NULL, <wbr>family = NULL, <wbr>fixed = NULL, <wbr>random = NULL, <wbr>residual_structure = NULL, <wbr>spatial_structure = NULL, <wbr>genotype_role = NULL, <wbr>backend = NULL, <wbr>estimation = NULL, <wbr>control = NULL, <wbr>validation_tier = NULL, <wbr>metadata = NULL)</code>
+  <p class="fdesc"><b>S7 specification class.</b> Model specification: engine, covariance structure, estimation method and control settings.</p>
+</article><article class="card" data-export="AfsBootstrapSpec" id="fn-AfsBootstrapSpec">
+  <div class="card-head"><code class="fname">AfsBootstrapSpec</code><span class="badge s7">S7 spec</span></div>
+  <code class="sig">AfsBootstrapSpec(method = NULL, <wbr>resampling_unit = NULL, <wbr>block_definition = NULL, <wbr>B = NULL, <wbr>seed = NULL, <wbr>parallel = NULL, <wbr>failure_policy = NULL, <wbr>store_draws = NULL, <wbr>metadata = NULL)</code>
+  <p class="fdesc"><b>S7 specification class.</b> Bootstrap specification: scheme, replicates, seed, level and parallel settings.</p>
+</article></div><div class="row"><article class="card" data-export="AfsBayesSpec" id="fn-AfsBayesSpec">
+  <div class="card-head"><code class="fname">AfsBayesSpec</code><span class="badge s7">S7 spec</span></div>
+  <code class="sig">AfsBayesSpec(backend = NULL, <wbr>priors = NULL, <wbr>spatial_prior = NULL, <wbr>control = NULL, <wbr>seed = NULL, <wbr>diagnostics = NULL, <wbr>metadata = NULL)</code>
+  <p class="fdesc"><b>S7 specification class.</b> Bayesian specification: priors, sampler settings, chains/iterations and decision quantities.</p>
+</article><article class="card" data-export="AfsDesignTarget" id="fn-AfsDesignTarget">
+  <div class="card-head"><code class="fname">AfsDesignTarget</code><span class="badge s7">S7 spec</span></div>
+  <code class="sig">AfsDesignTarget(estimand = NULL, <wbr>effect_size = NULL, <wbr>alpha = NULL, <wbr>power = NULL, <wbr>cost = NULL, <wbr>constraints = NULL, <wbr>uncertainty = NULL, <wbr>metadata = NULL)</code>
+  <p class="fdesc"><b>S7 specification class.</b> Future-design target: estimand, precision/power goal, field constraints and candidate space.</p>
+</article></div><header class="mod-head" id="mod-2"><span class="mod-num">02</span>
+    <div><h2>Data, layout &amp; design semantics</h2><p>Canonical field-trial data with declared roles, geometry and design meaning — preserved exactly, never guessed.</p></div>
+    <span class="mod-count">8 exports</span></header>
+  <div class="row"><article class="card" data-export="afs_data" id="fn-afs_data">
+  <div class="card-head"><code class="fname">afs_data</code><span class="badge args">16 args</span></div>
+  <code class="sig">afs_data(data, <wbr>response, <wbr>plot_id, <wbr>row = NULL, <wbr>col = NULL, <wbr>x = NULL, <wbr>y = NULL, <wbr>block = NULL, <wbr>replicate = NULL, <wbr>treatment = NULL, <wbr>genotype = NULL, <wbr>check = NULL, <wbr>subplot = NULL, <wbr>units = NULL, <wbr>metadata = list(), <wbr>strict = TRUE)</code>
+  <p class="fdesc"><b>Create canonical agricultural field-trial data.</b> Creates an S3 afs_data object while preserving observed values and supplied row order exactly.</p>
+</article><article class="card" data-export="afs_layout" id="fn-afs_layout">
+  <div class="card-head"><code class="fname">afs_layout</code><span class="badge args">11 args</span></div>
+  <code class="sig">afs_layout(x, <wbr>row = NULL, <wbr>col = NULL, <wbr>x_coord = NULL, <wbr>y_coord = NULL, <wbr>plot_width = NULL, <wbr>plot_length = NULL, <wbr>orientation = NULL, <wbr>serpentine = FALSE, <wbr>holes = NULL, <wbr>strict = TRUE)</code>
+  <p class="fdesc"><b>Define field geometry and lattice semantics.</b> Creates an AfsField object and field-geometry metadata.</p>
+</article></div><div class="row"><article class="card" data-export="afs_design" id="fn-afs_design">
+  <div class="card-head"><code class="fname">afs_design</code><span class="badge args">20 args</span></div>
+  <code class="sig">afs_design(x, <wbr>type = c(&quot;auto&quot;, <wbr>&quot;crd&quot;, <wbr>&quot;rcbd&quot;, <wbr>&quot;row_column&quot;, <wbr>&quot;alpha_lattice&quot;, <wbr>&quot;augmented&quot;, <wbr>&quot;p_rep&quot;, <wbr>&quot;custom&quot;), <wbr>experimental_unit = &quot;plot_id&quot;, <wbr>block = NULL, <wbr>replicate = NULL, <wbr>treatment = NULL, <wbr>genotype = NULL, <wbr>check = NULL, <wbr>fixed = NULL, <wbr>random = NULL, <wbr>strata = NULL, <wbr>metadata = list(), <wbr>strict = TRUE)</code>
+  <p class="fdesc"><b>Encode experimental design semantics.</b> Encodes the experimental unit, randomization roles, and conservative design label.</p>
+</article><article class="card" data-export="afs_roles" id="fn-afs_roles">
+  <div class="card-head"><code class="fname">afs_roles</code><span class="badge args">13 args</span></div>
+  <code class="sig">afs_roles(x, <wbr>response = NULL, <wbr>treatment = NULL, <wbr>genotype = NULL, <wbr>check = NULL, <wbr>block = NULL, <wbr>row = NULL, <wbr>col = NULL, <wbr>x_coord = NULL, <wbr>y_coord = NULL, <wbr>fixed = NULL, <wbr>random = NULL, <wbr>overwrite = FALSE)</code>
+  <p class="fdesc"><b>Inspect or update semantic roles.</b> Returns the updated object and a readable role registry.</p>
+</article></div><div class="row"><article class="card" data-export="afs_validate" id="fn-afs_validate">
+  <div class="card-head"><code class="fname">afs_validate</code><span class="badge args">13 args</span></div>
+  <code class="sig">afs_validate(x, <wbr>design = NULL, <wbr>checks = c(&quot;identity&quot;, <wbr>&quot;geometry&quot;, <wbr>&quot;design&quot;, <wbr>&quot;estimability&quot;, <wbr>&quot;support&quot;, <wbr>&quot;missingness&quot;, <wbr>&quot;spacing&quot;, <wbr>&quot;confounding&quot;), <wbr>level = c(&quot;basic&quot;, <wbr>&quot;full&quot;), <wbr>strict = FALSE)</code>
+  <p class="fdesc"><b>Validate foundational field-trial semantics.</b> Runs non-destructive structural checks and returns PASS/WARN/FAIL records.</p>
+</article><article class="card" data-export="afs_plan" id="fn-afs_plan">
+  <div class="card-head"><code class="fname">afs_plan</code><span class="badge args">22 args</span></div>
+  <code class="sig">afs_plan(data, <wbr>design, <wbr>goal = c(&quot;inference&quot;, <wbr>&quot;prediction&quot;, <wbr>&quot;selection&quot;, <wbr>&quot;design&quot;), <wbr>genotype = c(&quot;auto&quot;, <wbr>&quot;fixed&quot;, <wbr>&quot;random&quot;), <wbr>spatial = c(&quot;auto&quot;, <wbr>&quot;none&quot;, <wbr>&quot;screen&quot;, <wbr>&quot;full&quot;), <wbr>variogram = c(&quot;auto&quot;, <wbr>&quot;none&quot;), <wbr>uncertainty = c(&quot;none&quot;, <wbr>&quot;bootstrap&quot;, <wbr>&quot;bayes&quot;), <wbr>candidates = NULL, <wbr>seed = NULL, <wbr>strict = TRUE, <wbr>metadata = list())</code>
+  <p class="fdesc"><b>Freeze a design-aware spatial analysis plan.</b> Creates an AfsSpatialPlan without fitting a model.</p>
+</article></div><div class="row"><article class="card" data-export="afs_capabilities" id="fn-afs_capabilities">
+  <div class="card-head"><code class="fname">afs_capabilities</code><span class="badge args">3 args</span></div>
+  <code class="sig">afs_capabilities(refresh = FALSE, <wbr>python = FALSE, <wbr>details = TRUE)</code>
+  <p class="fdesc"><b>Inspect scientific/backend capabilities.</b> Returns the capability registry without installing software and distinguishes backend availability from feature implementation in the current release.</p>
+</article><article class="card" data-export="afs_doctor" id="fn-afs_doctor">
+  <div class="card-head"><code class="fname">afs_doctor</code><span class="badge args">3 args</span></div>
+  <code class="sig">afs_doctor(plan = NULL, <wbr>include_python = FALSE, <wbr>verbose = TRUE)</code>
+  <p class="fdesc"><b>Diagnose local readiness for a plan.</b> Cross-references a plan with the capability registry, distinguishes planned features from executable features, and returns non-destructive…</p>
+</article></div><header class="mod-head" id="mod-3"><span class="mod-num">03</span>
+    <div><h2>Field maps &amp; spatial diagnostics</h2><p>See the field first: geometry, neighbourhoods, trend, Moran and residual signal before any spatial model.</p></div>
+    <span class="mod-count">7 exports</span></header>
+  <div class="row"><article class="card" data-export="afs_field_map" id="fn-afs_field_map">
+  <div class="card-head"><code class="fname">afs_field_map</code><span class="badge args">10 args</span></div>
+  <code class="sig">afs_field_map(x, <wbr>value = NULL, <wbr>fill = NULL, <wbr>label = NULL, <wbr>show_design = TRUE, <wbr>show_missing = TRUE, <wbr>coord = c(&quot;grid&quot;, <wbr>&quot;metric&quot;), <wbr>return_data = FALSE, <wbr>...)</code>
+  <p class="fdesc"><b>Plot field geometry and plot-level values.</b> Creates a descriptive field map that preserves physical geometry and does not imply spatial fitting.</p>
+</article><article class="card" data-export="afs_heatmap" id="fn-afs_heatmap">
+  <div class="card-head"><code class="fname">afs_heatmap</code><span class="badge args">10 args</span></div>
+  <code class="sig">afs_heatmap(x, <wbr>value = NULL, <wbr>statistic = c(&quot;value&quot;, <wbr>&quot;mean&quot;, <wbr>&quot;residual&quot;), <wbr>scale = c(&quot;none&quot;, <wbr>&quot;center&quot;, <wbr>&quot;z&quot;), <wbr>show_data = TRUE, <wbr>...)</code>
+  <p class="fdesc"><b>Diagnostic field heatmap.</b> Creates a plot-level diagnostic heatmap without fitting or implying a spatial process.</p>
+</article></div><div class="row"><article class="card" data-export="afs_neighbor_map" id="fn-afs_neighbor_map">
+  <div class="card-head"><code class="fname">afs_neighbor_map</code><span class="badge args">10 args</span></div>
+  <code class="sig">afs_neighbor_map(x, <wbr>neighbors = c(&quot;rook&quot;, <wbr>&quot;queen&quot;, <wbr>&quot;distance&quot;, <wbr>&quot;k&quot;), <wbr>distance = NULL, <wbr>k = NULL, <wbr>plot_id = NULL, <wbr>return_graph = TRUE, <wbr>...)</code>
+  <p class="fdesc"><b>Inspect field-neighborhood geometry.</b> Builds a symmetric physical adjacency graph for exploratory diagnostics.</p>
+</article><article class="card" data-export="afs_spatial_signal" id="fn-afs_spatial_signal">
+  <div class="card-head"><code class="fname">afs_spatial_signal</code><span class="badge args">11 args</span></div>
+  <code class="sig">afs_spatial_signal(x, <wbr>model = NULL, <wbr>variable = NULL, <wbr>tests = c(&quot;moran&quot;, <wbr>&quot;variogram&quot;, <wbr>&quot;trend&quot;, <wbr>&quot;rowcol&quot;), <wbr>permutations = 999, <wbr>seed = NULL, <wbr>alpha = 0.05, <wbr>...)</code>
+  <p class="fdesc"><b>Summarize exploratory residual spatial signal.</b> Combines residual spatial diagnostics without manufacturing an omnibus p-value and without forcing a spatial model.</p>
+</article></div><div class="row"><article class="card" data-export="afs_trend" id="fn-afs_trend">
+  <div class="card-head"><code class="fname">afs_trend</code><span class="badge args">10 args</span></div>
+  <code class="sig">afs_trend(x, <wbr>model = NULL, <wbr>response = NULL, <wbr>coordinates = c(&quot;rowcol&quot;, <wbr>&quot;xy&quot;), <wbr>degree = c(1, <wbr>2), <wbr>smooth = FALSE, <wbr>adjust_design = TRUE, <wbr>...)</code>
+  <p class="fdesc"><b>Diagnose large-scale directional field trend.</b> Estimates large-scale directional trend for diagnosis and later candidate generation.</p>
+</article><article class="card" data-export="afs_moran" id="fn-afs_moran">
+  <div class="card-head"><code class="fname">afs_moran</code><span class="badge args">11 args</span></div>
+  <code class="sig">afs_moran(x, <wbr>variable = NULL, <wbr>model = NULL, <wbr>weights = c(&quot;rook&quot;, <wbr>&quot;queen&quot;, <wbr>&quot;distance&quot;, <wbr>&quot;k&quot;), <wbr>permutations = 999, <wbr>seed = NULL, <wbr>alternative = &quot;two.sided&quot;, <wbr>...)</code>
+  <p class="fdesc"><b>Moran diagnostic with explicit field neighborhoods.</b> Computes Moran&#x27;s I on the selected target while recording the neighborhood and permutation assumptions.</p>
+</article></div><div class="row"><article class="card" data-export="afs_residual_map" id="fn-afs_residual_map">
+  <div class="card-head"><code class="fname">afs_residual_map</code><span class="badge args">8 args</span></div>
+  <code class="sig">afs_residual_map(model, <wbr>type = c(&quot;conditional&quot;, <wbr>&quot;marginal&quot;, <wbr>&quot;pearson&quot;, <wbr>&quot;standardized&quot;, <wbr>&quot;dharma&quot;), <wbr>flag = NULL, <wbr>...)</code>
+  <p class="fdesc"><b>Map residuals on preserved field geometry.</b> Maps model residuals without silently substituting residual types and without losing the field geometry used to fit the baseline.</p>
+</article></div><header class="mod-head" id="mod-4"><span class="mod-num">04</span>
+    <div><h2>Design-aware baselines</h2><p>The non-spatial reference every spatial candidate must beat. No spatial term is inserted here.</p></div>
+    <span class="mod-count">3 exports</span></header>
+  <div class="row"><article class="card" data-export="afs_fit_classical" id="fn-afs_fit_classical">
+  <div class="card-head"><code class="fname">afs_fit_classical</code><span class="badge args">7 args</span></div>
+  <code class="sig">afs_fit_classical(formula, <wbr>data, <wbr>design = NULL, <wbr>error = NULL, <wbr>contrasts = NULL, <wbr>na.action = stats::na.exclude, <wbr>...)</code>
+  <p class="fdesc"><b>Fit design-aware non-spatial baseline models.</b> Classical fixed-effects baseline (lm/aov-style) honouring the declared design.</p>
+</article><article class="card" data-export="afs_fit_mixed" id="fn-afs_fit_mixed">
+  <div class="card-head"><code class="fname">afs_fit_mixed</code><span class="badge args">11 args</span></div>
+  <code class="sig">afs_fit_mixed(formula, <wbr>random = NULL, <wbr>data, <wbr>design = NULL, <wbr>engine = c(&quot;auto&quot;, <wbr>&quot;lme4&quot;, <wbr>&quot;nlme&quot;, <wbr>&quot;sommer&quot;), <wbr>REML = TRUE, <wbr>control = list(), <wbr>...)</code>
+  <p class="fdesc"><b>Fit design-aware non-spatial baseline models.</b> Mixed-model baseline with declared random design terms (lme4/nlme/sommer engines).</p>
+</article></div><div class="row"><article class="card" data-export="afs_fit_baseline" id="fn-afs_fit_baseline">
+  <div class="card-head"><code class="fname">afs_fit_baseline</code><span class="badge args">9 args</span></div>
+  <code class="sig">afs_fit_baseline(data, <wbr>design, <wbr>formula = NULL, <wbr>genotype = c(&quot;auto&quot;, <wbr>&quot;fixed&quot;, <wbr>&quot;random&quot;), <wbr>engine = &quot;auto&quot;, <wbr>REML = TRUE, <wbr>...)</code>
+  <p class="fdesc"><b>Fit design-aware non-spatial baseline models.</b> Dispatcher: fits the design-aware non-spatial baseline appropriate to the plan.</p>
+</article></div><header class="mod-head" id="mod-5"><span class="mod-num">05</span>
+    <div><h2>Variography &amp; anisotropy</h2><p>Empirical, directional, cloud and nested variograms, family fitting, anisotropy screening and ranked candidates.</p></div>
+    <span class="mod-count">8 exports</span></header>
+  <div class="row"><article class="card" data-export="afs_variogram" id="fn-afs_variogram">
+  <div class="card-head"><code class="fname">afs_variogram</code><span class="badge args">26 args</span></div>
+  <code class="sig">afs_variogram(x, <wbr>variable = NULL, <wbr>model = NULL, <wbr>coordinates = c(&quot;auto&quot;, <wbr>&quot;xy&quot;, <wbr>&quot;rowcol&quot;), <wbr>estimator = c(&quot;matheron&quot;, <wbr>&quot;cressie&quot;, <wbr>&quot;modulus&quot;, <wbr>&quot;backend&quot;), <wbr>cutoff = NULL, <wbr>width = NULL, <wbr>n_lags = NULL, <wbr>cloud = FALSE, <wbr>directional = FALSE, <wbr>alpha = c(0, <wbr>45, <wbr>90, <wbr>135), <wbr>tol.hor = 22.5, <wbr>backend = c(&quot;auto&quot;, <wbr>&quot;gstat&quot;, <wbr>&quot;geoR&quot;, <wbr>&quot;scikit-gstat&quot;, <wbr>&quot;native&quot;), <wbr>...)</code>
+  <p class="fdesc"><b>Empirical variography.</b> Computes formal empirical variography Baseline residuals are preferred for model-selection decisions; raw-response variography is explicitly…</p>
+</article><article class="card" data-export="afs_variogram_directional" id="fn-afs_variogram_directional">
+  <div class="card-head"><code class="fname">afs_variogram_directional</code><span class="badge args">14 args</span></div>
+  <code class="sig">afs_variogram_directional(x, <wbr>variable = NULL, <wbr>model = NULL, <wbr>alpha = c(0, <wbr>45, <wbr>90, <wbr>135), <wbr>tol.hor = 22.5, <wbr>bandwidth = NULL, <wbr>cutoff = NULL, <wbr>width = NULL, <wbr>coordinates = &quot;auto&quot;, <wbr>backend = &quot;auto&quot;, <wbr>...)</code>
+  <p class="fdesc"><b>Directional empirical variograms.</b> Directional empirical variograms</p>
+</article></div><div class="row"><article class="card" data-export="afs_variogram_cloud" id="fn-afs_variogram_cloud">
+  <div class="card-head"><code class="fname">afs_variogram_cloud</code><span class="badge args">9 args</span></div>
+  <code class="sig">afs_variogram_cloud(x, <wbr>variable = NULL, <wbr>model = NULL, <wbr>cutoff = NULL, <wbr>max_pairs = Inf, <wbr>sample_pairs = FALSE, <wbr>seed = NULL, <wbr>backend = &quot;gstat&quot;, <wbr>...)</code>
+  <p class="fdesc"><b>Variogram cloud with plot-pair identities.</b> Variogram cloud with plot-pair identities</p>
+</article><article class="card" data-export="afs_variogram_candidates" id="fn-afs_variogram_candidates">
+  <div class="card-head"><code class="fname">afs_variogram_candidates</code><span class="badge args">9 args</span></div>
+  <code class="sig">afs_variogram_candidates(x = NULL, <wbr>target = c(&quot;fit&quot;, <wbr>&quot;kriging&quot;, <wbr>&quot;simulation&quot;), <wbr>families = &quot;recommended&quot;, <wbr>nested = FALSE, <wbr>backend = &quot;auto&quot;, <wbr>tier_max = 2, <wbr>include_expert = FALSE)</code>
+  <p class="fdesc"><b>Variogram family registry and admissibility.</b> Separates mathematical availability from covariance, kriging, simulation, backend, and validation-tier admissibility.</p>
+</article></div><div class="row"><article class="card" data-export="afs_variogram_fit" id="fn-afs_variogram_fit">
+  <div class="card-head"><code class="fname">afs_variogram_fit</code><span class="badge args">13 args</span></div>
+  <code class="sig">afs_variogram_fit(vgm, <wbr>candidates = NULL, <wbr>family = NULL, <wbr>method = c(&quot;wls&quot;, <wbr>&quot;ols&quot;, <wbr>&quot;ml&quot;, <wbr>&quot;reml&quot;), <wbr>start = NULL, <wbr>bounds = NULL, <wbr>anisotropy = NULL, <wbr>backend = &quot;auto&quot;, <wbr>control = list(), <wbr>...)</code>
+  <p class="fdesc"><b>Fit theoretical variogram and covariance families.</b> Fits theoretical structures without treating WLS/OLS criteria as interchangeable with likelihood criteria.</p>
+</article><article class="card" data-export="afs_variogram_nested" id="fn-afs_variogram_nested">
+  <div class="card-head"><code class="fname">afs_variogram_nested</code><span class="badge args">5 args</span></div>
+  <code class="sig">afs_variogram_nested(..., <wbr>components, <wbr>nugget = TRUE, <wbr>constraints = NULL, <wbr>backend = &quot;gstat&quot;)</code>
+  <p class="fdesc"><b>Construct a nested variogram specification.</b> Construct a nested variogram specification</p>
+</article></div><div class="row"><article class="card" data-export="afs_anisotropy" id="fn-afs_anisotropy">
+  <div class="card-head"><code class="fname">afs_anisotropy</code><span class="badge args">16 args</span></div>
+  <code class="sig">afs_anisotropy(x, <wbr>method = c(&quot;directional&quot;, <wbr>&quot;likelihood&quot;, <wbr>&quot;cv&quot;), <wbr>angles = seq(0, <wbr>165, <wbr>15), <wbr>ratios = c(1, <wbr>1.5, <wbr>2, <wbr>3, <wbr>4), <wbr>model = NULL, <wbr>backend = &quot;auto&quot;, <wbr>seed = NULL, <wbr>...)</code>
+  <p class="fdesc"><b>Geometric anisotropy screening and candidate comparison.</b> Estimates or compares geometric anisotropy without assuming that anisotropy must be present.</p>
+</article><article class="card" data-export="afs_variogram_rank" id="fn-afs_variogram_rank">
+  <div class="card-head"><code class="fname">afs_variogram_rank</code><span class="badge args">21 args</span></div>
+  <code class="sig">afs_variogram_rank(fits, <wbr>data = NULL, <wbr>criteria = c(&quot;convergence&quot;, <wbr>&quot;cv_rmse&quot;, <wbr>&quot;cv_mae&quot;, <wbr>&quot;bias&quot;, <wbr>&quot;std_error&quot;, <wbr>&quot;coverage&quot;, <wbr>&quot;aicc&quot;, <wbr>&quot;bic&quot;, <wbr>&quot;residual_spatial&quot;, <wbr>&quot;bootstrap_stability&quot;, <wbr>&quot;complexity&quot;), <wbr>selection = c(&quot;pareto&quot;, <wbr>&quot;cv_first&quot;, <wbr>&quot;likelihood_first&quot;, <wbr>&quot;weighted&quot;), <wbr>weights = NULL, <wbr>tolerance = list(), <wbr>return_all = TRUE, <wbr>...)</code>
+  <p class="fdesc"><b>Multi-criterion ranking of variogram candidates.</b> Ranks candidate families without a hidden weighted sum.</p>
+</article></div><header class="mod-head" id="mod-6"><span class="mod-num">06</span>
+    <div><h2>Kriging &amp; geostatistics</h2><p>Guarded prediction that keeps treatment/genotype inference distinct from spatial-process interpolation.</p></div>
+    <span class="mod-count">7 exports</span></header>
+  <div class="row"><article class="card" data-export="afs_krige" id="fn-afs_krige">
+  <div class="card-head"><code class="fname">afs_krige</code><span class="badge args">16 args</span></div>
+  <code class="sig">afs_krige(x, <wbr>model, <wbr>newdata = NULL, <wbr>type = c(&quot;ordinary&quot;, <wbr>&quot;simple&quot;, <wbr>&quot;universal&quot;), <wbr>target = c(&quot;spatial_process&quot;, <wbr>&quot;residual&quot;, <wbr>&quot;response&quot;), <wbr>trend = NULL, <wbr>beta = NULL, <wbr>nmax = Inf, <wbr>maxdist = Inf, <wbr>allow_response_kriging = FALSE, <wbr>backend = &quot;gstat&quot;, <wbr>...)</code>
+  <p class="fdesc"><b>Guarded point, surface, and block kriging.</b> Guarded kriging at points (or dispatched surface/block targets) with prediction variance.</p>
+</article><article class="card" data-export="afs_krige_cv" id="fn-afs_krige_cv">
+  <div class="card-head"><code class="fname">afs_krige_cv</code><span class="badge args">17 args</span></div>
+  <code class="sig">afs_krige_cv(x, <wbr>model, <wbr>folds = c(&quot;loo&quot;, <wbr>&quot;kfold&quot;, <wbr>&quot;spatial_block&quot;), <wbr>k = 5, <wbr>block = NULL, <wbr>seed = NULL, <wbr>metrics = c(&quot;rmse&quot;, <wbr>&quot;mae&quot;, <wbr>&quot;bias&quot;, <wbr>&quot;mspe&quot;, <wbr>&quot;coverage&quot;, <wbr>&quot;std_error&quot;, <wbr>&quot;bias_z&quot;), <wbr>backend = &quot;auto&quot;, <wbr>...)</code>
+  <p class="fdesc"><b>Cross-validate kriging predictions.</b> Evaluates predictive performance on held-out locations.</p>
+</article></div><div class="row"><article class="card" data-export="afs_krige_surface" id="fn-afs_krige_surface">
+  <div class="card-head"><code class="fname">afs_krige_surface</code><span class="badge args">9 args</span></div>
+  <code class="sig">afs_krige_surface(x, <wbr>model, <wbr>grid = NULL, <wbr>resolution = NULL, <wbr>mask = &quot;field&quot;, <wbr>type = &quot;ordinary&quot;, <wbr>target = &quot;spatial_process&quot;, <wbr>extrapolate = FALSE, <wbr>...)</code>
+  <p class="fdesc"><b>Guarded point, surface, and block kriging.</b> Kriging over a prediction surface/grid on the preserved field geometry.</p>
+</article><article class="card" data-export="afs_krige_block" id="fn-afs_krige_block">
+  <div class="card-head"><code class="fname">afs_krige_block</code><span class="badge args">9 args</span></div>
+  <code class="sig">afs_krige_block(x, <wbr>model, <wbr>blocks, <wbr>discretization = NULL, <wbr>type = c(&quot;ordinary&quot;, <wbr>&quot;universal&quot;), <wbr>target = &quot;spatial_process&quot;, <wbr>backend = &quot;gstat&quot;, <wbr>...)</code>
+  <p class="fdesc"><b>Guarded point, surface, and block kriging.</b> Block kriging: average prediction over declared blocks with block prediction variance.</p>
+</article></div><div class="row"><article class="card" data-export="afs_regression_krige" id="fn-afs_regression_krige">
+  <div class="card-head"><code class="fname">afs_regression_krige</code><span class="badge args">8 args</span></div>
+  <code class="sig">afs_regression_krige(formula, <wbr>data, <wbr>model = NULL, <wbr>newdata, <wbr>residual_model = &quot;auto&quot;, <wbr>backend = &quot;gstat&quot;, <wbr>return_components = TRUE, <wbr>...)</code>
+  <p class="fdesc"><b>Regression kriging with an explicit mean component.</b> Combines an explicitly fitted mean/trend model with kriging of its residual spatial process.</p>
+</article><article class="card" data-export="afs_cokrige" id="fn-afs_cokrige">
+  <div class="card-head"><code class="fname">afs_cokrige</code><span class="badge args">9 args</span></div>
+  <code class="sig">afs_cokrige(primary, <wbr>secondary, <wbr>coordinates, <wbr>newdata, <wbr>models = NULL, <wbr>cross_variogram = &quot;auto&quot;, <wbr>fit_lmc = TRUE, <wbr>backend = &quot;gstat&quot;, <wbr>...)</code>
+  <p class="fdesc"><b>Cokriging with a linear model of coregionalization.</b> Supports multivariable cokriging when a scientifically meaningful secondary variable and cross-covariance structure are available.</p>
+</article></div><div class="row"><article class="card" data-export="afs_fit_geostat" id="fn-afs_fit_geostat">
+  <div class="card-head"><code class="fname">afs_fit_geostat</code><span class="badge args">18 args</span></div>
+  <code class="sig">afs_fit_geostat(formula, <wbr>data, <wbr>design = NULL, <wbr>covariance = c(&quot;exponential&quot;, <wbr>&quot;gaussian&quot;, <wbr>&quot;spherical&quot;, <wbr>&quot;matern&quot;, <wbr>&quot;cauchy&quot;), <wbr>nugget = TRUE, <wbr>anisotropy = NULL, <wbr>method = c(&quot;reml&quot;, <wbr>&quot;ml&quot;), <wbr>engine = c(&quot;auto&quot;, <wbr>&quot;nlme&quot;, <wbr>&quot;georob&quot;, <wbr>&quot;geoR&quot;, <wbr>&quot;native&quot;), <wbr>...)</code>
+  <p class="fdesc"><b>Joint likelihood geostatistical field model.</b> Fits the fixed experimental/design mean and continuous-space residual covariance jointly rather than subtracting a kriged raw-response surface.</p>
+</article></div><header class="mod-head" id="mod-7"><span class="mod-num">07</span>
+    <div><h2>Spatial model engines</h2><p>Row–column, separable AR1×AR1, SpATS P-splines, INLA-SPDE Matérn fields and spatial GLMMs.</p></div>
+    <span class="mod-count">11 exports</span></header>
+  <div class="row"><article class="card" data-export="afs_fit_rowcol" id="fn-afs_fit_rowcol">
+  <div class="card-head"><code class="fname">afs_fit_rowcol</code><span class="badge args">15 args</span></div>
+  <code class="sig">afs_fit_rowcol(formula, <wbr>data, <wbr>design = NULL, <wbr>row = &quot;row&quot;, <wbr>col = &quot;col&quot;, <wbr>row_effect = c(&quot;random&quot;, <wbr>&quot;fixed&quot;, <wbr>&quot;none&quot;), <wbr>col_effect = c(&quot;random&quot;, <wbr>&quot;fixed&quot;, <wbr>&quot;none&quot;), <wbr>engine = c(&quot;auto&quot;, <wbr>&quot;lme4&quot;, <wbr>&quot;sommer&quot;), <wbr>...)</code>
+  <p class="fdesc"><b>Fit design-aware row and column field models.</b> Adds explicit row/column effects to the declared experimental design without replacing block or treatment/genotype terms.</p>
+</article><article class="card" data-export="afs_fit_ar1" id="fn-afs_fit_ar1">
+  <div class="card-head"><code class="fname">afs_fit_ar1</code><span class="badge args">13 args</span></div>
+  <code class="sig">afs_fit_ar1(formula, <wbr>data, <wbr>axis = c(&quot;row&quot;, <wbr>&quot;col&quot;), <wbr>coordinate = NULL, <wbr>group = NULL, <wbr>rho = NULL, <wbr>estimate_rho = TRUE, <wbr>engine = c(&quot;auto&quot;, <wbr>&quot;nlme&quot;, <wbr>&quot;glmmTMB&quot;, <wbr>&quot;INLA&quot;), <wbr>...)</code>
+  <p class="fdesc"><b>Fit a one-dimensional AR1 residual field model.</b> Fits correlation that decays geometrically with ordered lattice lag.</p>
+</article></div><div class="row"><article class="card" data-export="afs_ar1xar1" id="fn-afs_ar1xar1">
+  <div class="card-head"><code class="fname">afs_ar1xar1</code><span class="badge args">14 args</span></div>
+  <code class="sig">afs_ar1xar1(row = &quot;row&quot;, <wbr>col = &quot;col&quot;, <wbr>rho_row = NULL, <wbr>rho_col = NULL, <wbr>estimate = c(&quot;both&quot;, <wbr>&quot;row&quot;, <wbr>&quot;col&quot;, <wbr>&quot;none&quot;), <wbr>nugget = TRUE, <wbr>backend = c(&quot;auto&quot;, <wbr>&quot;native_profile&quot;, <wbr>&quot;sommer_profile&quot;, <wbr>&quot;INLA&quot;, <wbr>&quot;asreml&quot;))</code>
+  <p class="fdesc"><b>Specify separable AR1 by AR1 field covariance.</b> Defines the row-by-column covariance specification separately from model fitting.</p>
+</article><article class="card" data-export="afs_fit_ar1xar1" id="fn-afs_fit_ar1xar1">
+  <div class="card-head"><code class="fname">afs_fit_ar1xar1</code><span class="badge args">9 args</span></div>
+  <code class="sig">afs_fit_ar1xar1(formula, <wbr>data, <wbr>design = NULL, <wbr>spec = afs_ar1xar1(), <wbr>engine = NULL, <wbr>method = c(&quot;reml&quot;, <wbr>&quot;bayes&quot;), <wbr>control = list(), <wbr>...)</code>
+  <p class="fdesc"><b>Fit, profile, and diagnose separable AR1 by AR1 models.</b> Fit the separable AR1×AR1 lattice model, retaining declared design variance components.</p>
+</article></div><div class="row"><article class="card" data-export="afs_ar1xar1_profile" id="fn-afs_ar1xar1_profile">
+  <div class="card-head"><code class="fname">afs_ar1xar1_profile</code><span class="badge args">11 args</span></div>
+  <code class="sig">afs_ar1xar1_profile(model_or_spec, <wbr>data = NULL, <wbr>rho_row = seq(-0.9, <wbr>0.9, <wbr>0.1), <wbr>rho_col = seq(-0.9, <wbr>0.9, <wbr>0.1), <wbr>refine = TRUE, <wbr>parallel = FALSE, <wbr>...)</code>
+  <p class="fdesc"><b>Fit, profile, and diagnose separable AR1 by AR1 models.</b> Profile the AR1×AR1 correlation parameters to expose boundary and identifiability behaviour.</p>
+</article><article class="card" data-export="afs_ar1xar1_diagnose" id="fn-afs_ar1xar1_diagnose">
+  <div class="card-head"><code class="fname">afs_ar1xar1_diagnose</code><span class="badge args">7 args</span></div>
+  <code class="sig">afs_ar1xar1_diagnose(model, <wbr>profile = NULL, <wbr>checks = c(&quot;boundary&quot;, <wbr>&quot;profile&quot;, <wbr>&quot;residual&quot;, <wbr>&quot;conditioning&quot;, <wbr>&quot;prediction&quot;))</code>
+  <p class="fdesc"><b>Fit, profile, and diagnose separable AR1 by AR1 models.</b> Boundary, profile and conditioning diagnostics for a fitted AR1×AR1 model.</p>
+</article></div><div class="row"><article class="card" data-export="afs_fit_spats" id="fn-afs_fit_spats">
+  <div class="card-head"><code class="fname">afs_fit_spats</code><span class="badge args">17 args</span></div>
+  <code class="sig">afs_fit_spats(response, <wbr>genotype, <wbr>data, <wbr>design = NULL, <wbr>genotype_as = c(&quot;fixed&quot;, <wbr>&quot;random&quot;), <wbr>row = &quot;row&quot;, <wbr>col = &quot;col&quot;, <wbr>random = NULL, <wbr>fixed = NULL, <wbr>spatial = c(&quot;SAP&quot;, <wbr>&quot;PSANOVA&quot;), <wbr>nseg = NULL, <wbr>degree = 3, <wbr>nest.div = 2, <wbr>control = list(), <wbr>...)</code>
+  <p class="fdesc"><b>Fit a two-dimensional SpATS P-spline field model.</b> Fits a smooth two-dimensional field surface jointly with genotype and declared design effects.</p>
+</article><article class="card" data-export="afs_spatial_trend" id="fn-afs_spatial_trend">
+  <div class="card-head"><code class="fname">afs_spatial_trend</code><span class="badge args">8 args</span></div>
+  <code class="sig">afs_spatial_trend(model, <wbr>grid = NULL, <wbr>component = c(&quot;total&quot;, <wbr>&quot;smooth&quot;, <wbr>&quot;row&quot;, <wbr>&quot;col&quot;), <wbr>se = FALSE, <wbr>...)</code>
+  <p class="fdesc"><b>Extract an explicitly fitted spatial trend.</b> Extracts spatial components without recomputing or re-smoothing raw observations.</p>
+</article></div><div class="row"><article class="card" data-export="afs_effective_dimension" id="fn-afs_effective_dimension">
+  <div class="card-head"><code class="fname">afs_effective_dimension</code><span class="badge args">3 args</span></div>
+  <code class="sig">afs_effective_dimension(model, <wbr>component = NULL, <wbr>standardized = TRUE)</code>
+  <p class="fdesc"><b>Extract SpATS effective-dimension summaries.</b> Returns SpATS complexity summaries directly; it does not manufacture an effective-dimension surrogate for other engines.</p>
+</article><article class="card" data-export="afs_fit_spde" id="fn-afs_fit_spde">
+  <div class="card-head"><code class="fname">afs_fit_spde</code><span class="badge args">12 args</span></div>
+  <code class="sig">afs_fit_spde(formula, <wbr>data, <wbr>design = NULL, <wbr>coordinates = c(&quot;x&quot;, <wbr>&quot;y&quot;), <wbr>mesh = NULL, <wbr>prior_range = NULL, <wbr>prior_sigma = NULL, <wbr>family = &quot;gaussian&quot;, <wbr>engine = &quot;INLA&quot;, <wbr>control = list(), <wbr>...)</code>
+  <p class="fdesc"><b>Fit a Matern spatial field with the INLA SPDE approximation.</b> Fits a continuous-space Matern field through the INLA SPDE representation.</p>
+</article></div><div class="row"><article class="card" data-export="afs_fit_spatial_glmm" id="fn-afs_fit_spatial_glmm">
+  <div class="card-head"><code class="fname">afs_fit_spatial_glmm</code><span class="badge args">15 args</span></div>
+  <code class="sig">afs_fit_spatial_glmm(formula, <wbr>data, <wbr>design = NULL, <wbr>family, <wbr>spatial = c(&quot;exp&quot;, <wbr>&quot;gau&quot;, <wbr>&quot;mat&quot;, <wbr>&quot;ar1&quot;, <wbr>&quot;spde&quot;), <wbr>coordinates = NULL, <wbr>engine = c(&quot;auto&quot;, <wbr>&quot;glmmTMB&quot;, <wbr>&quot;INLA&quot;), <wbr>control = list(), <wbr>...)</code>
+  <p class="fdesc"><b>Fit non-Gaussian or Gaussian spatial mixed models.</b> Provides explicitly capability-gated spatial GLMMs.</p>
+</article></div><header class="mod-head" id="mod-8"><span class="mod-num">08</span>
+    <div><h2>Comparison &amp; genetic estimands</h2><p>Model portfolios, precision gain, BLUE/BLUP, PEV, SED, named heritability and rank stability.</p></div>
+    <span class="mod-count">8 exports</span></header>
+  <div class="row"><article class="card" data-export="afs_compare" id="fn-afs_compare">
+  <div class="card-head"><code class="fname">afs_compare</code><span class="badge args">14 args</span></div>
+  <code class="sig">afs_compare(..., <wbr>baseline = NULL, <wbr>criteria = c(&quot;aicc&quot;, <wbr>&quot;bic&quot;, <wbr>&quot;cv&quot;, <wbr>&quot;residual_spatial&quot;, <wbr>&quot;sed&quot;, <wbr>&quot;pev&quot;), <wbr>mode = c(&quot;scientific&quot;, <wbr>&quot;pareto&quot;, <wbr>&quot;user_weighted&quot;), <wbr>weights = NULL, <wbr>refit_ml = FALSE, <wbr>bootstrap = NULL)</code>
+  <p class="fdesc"><b>Compare Design-Aware Model Portfolios.</b> Compares already fitted design-aware models without reducing model selection to a smallest-information-criterion rule.</p>
+</article><article class="card" data-export="afs_precision_gain" id="fn-afs_precision_gain">
+  <div class="card-head"><code class="fname">afs_precision_gain</code><span class="badge args">11 args</span></div>
+  <code class="sig">afs_precision_gain(model, <wbr>reference, <wbr>metrics = c(&quot;sed&quot;, <wbr>&quot;pev&quot;, <wbr>&quot;cv_rmse&quot;, <wbr>&quot;interval_width&quot;, <wbr>&quot;heritability&quot;, <wbr>&quot;residual_variance&quot;), <wbr>by = NULL, <wbr>uncertainty = NULL, <wbr>...)</code>
+  <p class="fdesc"><b>Quantify Design-Aware Gain in Precision.</b> Reports metric-specific precision changes rather than a single ambiguous percentage.</p>
+</article></div><div class="row"><article class="card" data-export="afs_blue" id="fn-afs_blue">
+  <div class="card-head"><code class="fname">afs_blue</code><span class="badge args">7 args</span></div>
+  <code class="sig">afs_blue(model, <wbr>term = &quot;genotype&quot;, <wbr>vcov = TRUE, <wbr>interval = TRUE, <wbr>level = 0.95, <wbr>transform = NULL, <wbr>...)</code>
+  <p class="fdesc"><b>Extract BLUE-like and BLUP-like genetic estimands.</b> Adjusted fixed estimands (BLUEs) with covariance and labelled intervals, capability-gated by engine.</p>
+</article><article class="card" data-export="afs_blup" id="fn-afs_blup">
+  <div class="card-head"><code class="fname">afs_blup</code><span class="badge args">7 args</span></div>
+  <code class="sig">afs_blup(model, <wbr>term = &quot;genotype&quot;, <wbr>include_fixed = TRUE, <wbr>interval = FALSE, <wbr>level = 0.95, <wbr>reliability = TRUE, <wbr>...)</code>
+  <p class="fdesc"><b>Extract BLUE-like and BLUP-like genetic estimands.</b> Random-effect predictions (BLUPs) with prediction-error variance, capability-gated by engine.</p>
+</article></div><div class="row"><article class="card" data-export="afs_pev" id="fn-afs_pev">
+  <div class="card-head"><code class="fname">afs_pev</code><span class="badge args">5 args</span></div>
+  <code class="sig">afs_pev(model, <wbr>term = &quot;genotype&quot;, <wbr>type = c(&quot;marginal&quot;, <wbr>&quot;conditional&quot;), <wbr>...)</code>
+  <p class="fdesc"><b>Prediction-error variance and standard errors of differences.</b> Prediction-error variance per genotype/treatment from the full prediction covariance.</p>
+</article><article class="card" data-export="afs_sed" id="fn-afs_sed">
+  <div class="card-head"><code class="fname">afs_sed</code><span class="badge args">8 args</span></div>
+  <code class="sig">afs_sed(model, <wbr>term = &quot;genotype&quot;, <wbr>pairs = NULL, <wbr>summary = c(&quot;matrix&quot;, <wbr>&quot;mean&quot;, <wbr>&quot;median&quot;, <wbr>&quot;quantiles&quot;), <wbr>...)</code>
+  <p class="fdesc"><b>Prediction-error variance and standard errors of differences.</b> Standard errors of differences: fixed terms from the full BLUE covariance, random terms marginally.</p>
+</article></div><div class="row"><article class="card" data-export="afs_heritability" id="fn-afs_heritability">
+  <div class="card-head"><code class="fname">afs_heritability</code><span class="badge args">10 args</span></div>
+  <code class="sig">afs_heritability(model, <wbr>term = &quot;genotype&quot;, <wbr>method = c(&quot;auto&quot;, <wbr>&quot;cullis&quot;, <wbr>&quot;spats_generalized&quot;, <wbr>&quot;entry_mean&quot;, <wbr>&quot;reliability&quot;), <wbr>confidence = FALSE, <wbr>uncertainty = NULL, <wbr>...)</code>
+  <p class="fdesc"><b>Named heritability and reliability summaries.</b> Cullis heritability uses pairwise SEDs (fixed-effect uncertainty cancels); reliability uses conditional PEV.</p>
+</article><article class="card" data-export="afs_rank_stability" id="fn-afs_rank_stability">
+  <div class="card-head"><code class="fname">afs_rank_stability</code><span class="badge args">9 args</span></div>
+  <code class="sig">afs_rank_stability(..., <wbr>term = &quot;genotype&quot;, <wbr>reference = NULL, <wbr>metrics = c(&quot;spearman&quot;, <wbr>&quot;kendall&quot;, <wbr>&quot;top_k_overlap&quot;, <wbr>&quot;rank_change&quot;), <wbr>k = 10, <wbr>uncertainty = NULL)</code>
+  <p class="fdesc"><b>Compare Treatment or Genotype Rank Stability.</b> Aligns common support, uses average ranks for ties, and distinguishes correlation, top-k overlap, and mean absolute rank displacement.</p>
+</article></div><header class="mod-head" id="mod-9"><span class="mod-num">09</span>
+    <div><h2>Influence &amp; robustness</h2><p>Flag, map and stress-test unusual plots — diagnostics never delete data automatically.</p></div>
+    <span class="mod-count">5 exports</span></header>
+  <div class="row"><article class="card" data-export="afs_influence" id="fn-afs_influence">
+  <div class="card-head"><code class="fname">afs_influence</code><span class="badge args">12 args</span></div>
+  <code class="sig">afs_influence(model, <wbr>unit = c(&quot;plot&quot;, <wbr>&quot;block&quot;, <wbr>&quot;genotype&quot;), <wbr>method = c(&quot;approx&quot;, <wbr>&quot;delete_refit&quot;), <wbr>metrics = c(&quot;estimate&quot;, <wbr>&quot;fit&quot;, <wbr>&quot;rank&quot;), <wbr>max_refits = Inf, <wbr>parallel = FALSE, <wbr>...)</code>
+  <p class="fdesc"><b>Influence diagnostics for spatial field-trial models.</b> Influence diagnostics for spatial field-trial models.</p>
+</article><article class="card" data-export="afs_outlier" id="fn-afs_outlier">
+  <div class="card-head"><code class="fname">afs_outlier</code><span class="badge args">9 args</span></div>
+  <code class="sig">afs_outlier(model, <wbr>method = c(&quot;standardized&quot;, <wbr>&quot;studentized&quot;, <wbr>&quot;simulation&quot;), <wbr>threshold = NULL, <wbr>adjust = c(&quot;none&quot;, <wbr>&quot;fdr&quot;), <wbr>action = &quot;flag&quot;, <wbr>...)</code>
+  <p class="fdesc"><b>Flag unusual residuals without automatic deletion.</b> Flag unusual residuals without automatic deletion.</p>
+</article></div><div class="row"><article class="card" data-export="afs_local_anomaly" id="fn-afs_local_anomaly">
+  <div class="card-head"><code class="fname">afs_local_anomaly</code><span class="badge args">9 args</span></div>
+  <code class="sig">afs_local_anomaly(x, <wbr>model = NULL, <wbr>neighbors = &quot;rook&quot;, <wbr>statistic = c(&quot;neighbor_z&quot;, <wbr>&quot;local_moran&quot;, <wbr>&quot;conditional_residual&quot;), <wbr>permutations = 999, <wbr>seed = NULL, <wbr>...)</code>
+  <p class="fdesc"><b>Local anomaly diagnostics for field trials.</b> Local anomaly diagnostics for field trials.</p>
+</article><article class="card" data-export="afs_spatial_residuals" id="fn-afs_spatial_residuals">
+  <div class="card-head"><code class="fname">afs_spatial_residuals</code><span class="badge args">7 args</span></div>
+  <code class="sig">afs_spatial_residuals(model, <wbr>diagnostics = c(&quot;map&quot;, <wbr>&quot;moran&quot;, <wbr>&quot;variogram&quot;, <wbr>&quot;rowcol&quot;), <wbr>standardize = TRUE, <wbr>...)</code>
+  <p class="fdesc"><b>Integrated spatial residual diagnostics.</b> Integrated spatial residual diagnostics.</p>
+</article></div><div class="row"><article class="card" data-export="afs_robust_sensitivity" id="fn-afs_robust_sensitivity">
+  <div class="card-head"><code class="fname">afs_robust_sensitivity</code><span class="badge args">10 args</span></div>
+  <code class="sig">afs_robust_sensitivity(formula = NULL, <wbr>data = NULL, <wbr>model = NULL, <wbr>engine = c(&quot;georob&quot;, <wbr>&quot;refit&quot;), <wbr>compare = c(&quot;fixed&quot;, <wbr>&quot;variance&quot;, <wbr>&quot;spatial&quot;, <wbr>&quot;rank&quot;), <wbr>...)</code>
+  <p class="fdesc"><b>Resistant spatial sensitivity analysis.</b> Resistant spatial sensitivity analysis.</p>
+</article></div><header class="mod-head" id="mod-10"><span class="mod-num">10</span>
+    <div><h2>Bootstrap uncertainty</h2><p>Dependence-aware resampling for variograms, model choice, precision gain and ranks.</p></div>
+    <span class="mod-count">5 exports</span></header>
+  <div class="row"><article class="card" data-export="afs_bootstrap" id="fn-afs_bootstrap">
+  <div class="card-head"><code class="fname">afs_bootstrap</code><span class="badge args">15 args</span></div>
+  <code class="sig">afs_bootstrap(model = NULL, <wbr>data = NULL, <wbr>design = NULL, <wbr>method = c(&quot;parametric&quot;, <wbr>&quot;conditional_spatial&quot;, <wbr>&quot;spatial_block&quot;, <wbr>&quot;design_cluster&quot;), <wbr>B = 999, <wbr>block = NULL, <wbr>cluster = NULL, <wbr>refit = TRUE, <wbr>seed = NULL, <wbr>parallel = FALSE, <wbr>spec = NULL, <wbr>...)</code>
+  <p class="fdesc"><b>Design-aware and spatial bootstrap engine.</b> Design-aware and spatial bootstrap engine.</p>
+</article><article class="card" data-export="afs_variogram_boot" id="fn-afs_variogram_boot">
+  <div class="card-head"><code class="fname">afs_variogram_boot</code><span class="badge args">12 args</span></div>
+  <code class="sig">afs_variogram_boot(vgm_or_fit, <wbr>data = NULL, <wbr>method = c(&quot;parametric&quot;, <wbr>&quot;spatial_block&quot;), <wbr>B = 999, <wbr>refit_candidates = TRUE, <wbr>seed = NULL, <wbr>dgp = c(&quot;each_candidate&quot;, <wbr>&quot;mixture&quot;), <wbr>dgp_weights = NULL, <wbr>bounds = NULL, <wbr>...)</code>
+  <p class="fdesc"><b>Bootstrap variogram and family-selection uncertainty.</b> Bootstrap variogram and family-selection uncertainty.</p>
+</article></div><div class="row"><article class="card" data-export="afs_model_boot" id="fn-afs_model_boot">
+  <div class="card-head"><code class="fname">afs_model_boot</code><span class="badge args">11 args</span></div>
+  <code class="sig">afs_model_boot(plan_or_models, <wbr>data = NULL, <wbr>B = 499, <wbr>method = &quot;parametric&quot;, <wbr>compare = TRUE, <wbr>seed = NULL, <wbr>parallel = FALSE, <wbr>dgp = c(&quot;each_candidate&quot;, <wbr>&quot;mixture&quot;), <wbr>dgp_weights = NULL, <wbr>...)</code>
+  <p class="fdesc"><b>Bootstrap model-selection and equivalence uncertainty.</b> Bootstrap model-selection and equivalence uncertainty.</p>
+</article><article class="card" data-export="afs_precision_boot" id="fn-afs_precision_boot">
+  <div class="card-head"><code class="fname">afs_precision_boot</code><span class="badge args">14 args</span></div>
+  <code class="sig">afs_precision_boot(model, <wbr>reference, <wbr>B = 999, <wbr>method = &quot;parametric&quot;, <wbr>metrics = c(&quot;sed&quot;, <wbr>&quot;pev&quot;, <wbr>&quot;cv_rmse&quot;), <wbr>seed = NULL, <wbr>dgp = c(&quot;candidate&quot;, <wbr>&quot;reference&quot;, <wbr>&quot;both&quot;, <wbr>&quot;mixture&quot;), <wbr>dgp_weights = NULL, <wbr>...)</code>
+  <p class="fdesc"><b>Paired bootstrap uncertainty for precision gain.</b> Paired bootstrap uncertainty for precision gain.</p>
+</article></div><div class="row"><article class="card" data-export="afs_rank_boot" id="fn-afs_rank_boot">
+  <div class="card-head"><code class="fname">afs_rank_boot</code><span class="badge args">8 args</span></div>
+  <code class="sig">afs_rank_boot(model, <wbr>term = &quot;genotype&quot;, <wbr>B = 999, <wbr>method = &quot;parametric&quot;, <wbr>top_k = c(5, <wbr>10), <wbr>seed = NULL, <wbr>...)</code>
+  <p class="fdesc"><b>Bootstrap genotype or treatment rank uncertainty.</b> Bootstrap genotype or treatment rank uncertainty.</p>
+</article></div><header class="mod-head" id="mod-11"><span class="mod-num">11</span>
+    <div><h2>Bayesian analysis &amp; calibration</h2><p>Explicit priors, posterior decisions, prior sensitivity and known-truth interval calibration.</p></div>
+    <span class="mod-count">7 exports</span></header>
+  <div class="row"><article class="card" data-export="afs_bayes_spde" id="fn-afs_bayes_spde">
+  <div class="card-head"><code class="fname">afs_bayes_spde</code><span class="badge args">15 args</span></div>
+  <code class="sig">afs_bayes_spde(formula, <wbr>data, <wbr>design = NULL, <wbr>coordinates = c(&quot;x&quot;, <wbr>&quot;y&quot;), <wbr>family = &quot;gaussian&quot;, <wbr>prior_range, <wbr>prior_sigma, <wbr>genotype = c(&quot;auto&quot;, <wbr>&quot;fixed&quot;, <wbr>&quot;random&quot;), <wbr>mesh = NULL, <wbr>control = list(), <wbr>seed = NULL, <wbr>...)</code>
+  <p class="fdesc"><b>Bayesian Matern SPDE field-trial analysis with explicit priors.</b> Adds an explicit-prior Bayesian contract around the validated INLA/SPDE field-trial route.</p>
+</article><article class="card" data-export="afs_bayes_ar1xar1" id="fn-afs_bayes_ar1xar1">
+  <div class="card-head"><code class="fname">afs_bayes_ar1xar1</code><span class="badge args">11 args</span></div>
+  <code class="sig">afs_bayes_ar1xar1(formula, <wbr>data, <wbr>design = NULL, <wbr>row = &quot;row&quot;, <wbr>col = &quot;col&quot;, <wbr>prior_rho_row = NULL, <wbr>prior_rho_col = NULL, <wbr>prior_precision = NULL, <wbr>family = &quot;gaussian&quot;, <wbr>engine = &quot;INLA&quot;, <wbr>...)</code>
+  <p class="fdesc"><b>Bayesian separable AR1 by AR1 lattice analysis.</b> Uses a separable AR1 by AR1 precision at each correlation-grid cell and combines INLA marginal likelihoods with explicit priors.</p>
+</article></div><div class="row"><article class="card" data-export="afs_bayes_mcmc" id="fn-afs_bayes_mcmc">
+  <div class="card-head"><code class="fname">afs_bayes_mcmc</code><span class="badge args">15 args</span></div>
+  <code class="sig">afs_bayes_mcmc(formula, <wbr>data, <wbr>design = NULL, <wbr>covariance = &quot;matern&quot;, <wbr>coordinates = c(&quot;x&quot;, <wbr>&quot;y&quot;), <wbr>engine = c(&quot;spBayes&quot;, <wbr>&quot;spNNGP&quot;, <wbr>&quot;pymc&quot;), <wbr>priors, <wbr>chains = 4, <wbr>iter = 4000, <wbr>warmup = 1000, <wbr>seed = NULL, <wbr>...)</code>
+  <p class="fdesc"><b>Expert Bayesian spatial MCMC and NNGP sensitivity route.</b> Provides optional point-referenced Bayesian sensitivity routes without making Python or MCMC packages mandatory.</p>
+</article><article class="card" data-export="afs_posterior_summary" id="fn-afs_posterior_summary">
+  <div class="card-head"><code class="fname">afs_posterior_summary</code><span class="badge args">8 args</span></div>
+  <code class="sig">afs_posterior_summary(object, <wbr>parameters = NULL, <wbr>level = 0.95, <wbr>threshold = NULL, <wbr>rope = NULL, <wbr>on_gate_failed = c(&quot;warn&quot;, <wbr>&quot;error&quot;, <wbr>&quot;ignore&quot;))</code>
+  <p class="fdesc"><b>Posterior HDI, probability-of-direction and ROPE summary.</b> Summarises one-parameter posterior distributions only.</p>
+</article></div><div class="row"><article class="card" data-export="afs_posterior_decision" id="fn-afs_posterior_decision">
+  <div class="card-head"><code class="fname">afs_posterior_decision</code><span class="badge args">9 args</span></div>
+  <code class="sig">afs_posterior_decision(object, <wbr>parameter, <wbr>threshold, <wbr>direction = c(&quot;greater&quot;, <wbr>&quot;less&quot;), <wbr>loss = NULL, <wbr>on_gate_failed = c(&quot;error&quot;, <wbr>&quot;warn&quot;, <wbr>&quot;ignore&quot;))</code>
+  <p class="fdesc"><b>Posterior exceedance probability and expected-loss decision.</b> A decision is only made under a declared plan: with loss supplied, the recommendation compares expected losses L_fp * (1 - p) (act) vs L_fn * p…</p>
+</article><article class="card" data-export="afs_bayes_prior_sensitivity" id="fn-afs_bayes_prior_sensitivity">
+  <div class="card-head"><code class="fname">afs_bayes_prior_sensitivity</code><span class="badge args">8 args</span></div>
+  <code class="sig">afs_bayes_prior_sensitivity(objects, <wbr>parameters = NULL, <wbr>level = 0.95, <wbr>threshold = NULL, <wbr>rope = NULL, <wbr>on_gate_failed = c(&quot;warn&quot;, <wbr>&quot;error&quot;, <wbr>&quot;ignore&quot;))</code>
+  <p class="fdesc"><b>Prior sensitivity across explicitly re-fitted Bayesian objects.</b> The package supplies no default prior, so prior sensitivity means re-fitting with declared alternative priors (for example two explicit PC priors…</p>
+</article></div><div class="row"><article class="card" data-export="afs_calibration" id="fn-afs_calibration">
+  <div class="card-head"><code class="fname">afs_calibration</code><span class="badge args">9 args</span></div>
+  <code class="sig">afs_calibration(n_sim = 100, <wbr>B = 199, <wbr>level = 0.95, <wbr>seed = NULL, <wbr>truth, <wbr>prior, <wbr>contrast = NULL, <wbr>threshold = 0, <wbr>top_k = 1)</code>
+  <p class="fdesc"><b>Known-truth calibration of bootstrap and HDI/credible intervals.</b> Simulates RCBD field experiments with known genotype effects (genotypes randomised within block, optional separable AR1xAR1 spatial field plus iid…</p>
+</article></div><header class="mod-head" id="mod-12"><span class="mod-num">12</span>
+    <div><h2>Simulation, power &amp; future design</h2><p>Simulate fields and designs, estimate operating characteristics, recommend the next trial transparently.</p></div>
+    <span class="mod-count">8 exports</span></header>
+  <div class="row"><article class="card" data-export="afs_simulate" id="fn-afs_simulate">
+  <div class="card-head"><code class="fname">afs_simulate</code><span class="badge args">10 args</span></div>
+  <code class="sig">afs_simulate(design, <wbr>truth, <wbr>spatial = NULL, <wbr>genetic = NULL, <wbr>response = list(family = &quot;gaussian&quot;), <wbr>n = 1, <wbr>seed = NULL, <wbr>backend = &quot;auto&quot;, <wbr>return_truth = TRUE, <wbr>...)</code>
+  <p class="fdesc"><b>Simulate complete agricultural field experiments.</b> Combines experimental design, genetic/treatment truth, spatial variation and response sampling without hiding latent components.</p>
+</article><article class="card" data-export="afs_simulate_field" id="fn-afs_simulate_field">
+  <div class="card-head"><code class="fname">afs_simulate_field</code><span class="badge args">11 args</span></div>
+  <code class="sig">afs_simulate_field(layout, <wbr>spatial_trend = NULL, <wbr>noise = NULL, <wbr>extraneous = NULL, <wbr>ratio = NULL, <wbr>n = 1, <wbr>seed = NULL, <wbr>engine = c(&quot;auto&quot;, <wbr>&quot;FieldSimR&quot;, <wbr>&quot;native&quot;), <wbr>...)</code>
+  <p class="fdesc"><b>Simulate realistic field-error components.</b> Generates separable spatial, random-noise and extraneous field-error components and records all scaling.</p>
+</article></div><div class="row"><article class="card" data-export="afs_simulate_spatial" id="fn-afs_simulate_spatial">
+  <div class="card-head"><code class="fname">afs_simulate_spatial</code><span class="badge args">14 args</span></div>
+  <code class="sig">afs_simulate_spatial(layout, <wbr>model = &quot;matern&quot;, <wbr>variance = 1, <wbr>range = NULL, <wbr>nugget = 0, <wbr>anisotropy = NULL, <wbr>conditional = FALSE, <wbr>data = NULL, <wbr>n = 1, <wbr>seed = NULL, <wbr>engine = c(&quot;gstat&quot;, <wbr>&quot;GSTools&quot;, <wbr>&quot;native&quot;), <wbr>...)</code>
+  <p class="fdesc"><b>Simulate a spatial process on a field layout.</b> Simulates an explicit Gaussian spatial process while retaining the covariance truth and seed stream.</p>
+</article><article class="card" data-export="afs_simulate_design" id="fn-afs_simulate_design">
+  <div class="card-head"><code class="fname">afs_simulate_design</code><span class="badge args">15 args</span></div>
+  <code class="sig">afs_simulate_design(design = c(&quot;rcbd&quot;, <wbr>&quot;row_column&quot;, <wbr>&quot;alpha_lattice&quot;, <wbr>&quot;augmented&quot;, <wbr>&quot;p_rep&quot;), <wbr>treatments, <wbr>field = NULL, <wbr>blocks = NULL, <wbr>reps = NULL, <wbr>checks = NULL, <wbr>seed = NULL, <wbr>backend = c(&quot;auto&quot;, <wbr>&quot;FielDHub&quot;, <wbr>&quot;native&quot;), <wbr>...)</code>
+  <p class="fdesc"><b>Generate a candidate experimental design.</b> Generates a design/layout only.</p>
+</article></div><div class="row"><article class="card" data-export="afs_power" id="fn-afs_power">
+  <div class="card-head"><code class="fname">afs_power</code><span class="badge args">12 args</span></div>
+  <code class="sig">afs_power(design, <wbr>truth, <wbr>analysis = &quot;recommended&quot;, <wbr>effect = NULL, <wbr>n_sim = 1000, <wbr>alpha = 0.05, <wbr>target = c(&quot;test&quot;, <wbr>&quot;selection&quot;, <wbr>&quot;prediction&quot;), <wbr>seed = NULL, <wbr>parallel = FALSE, <wbr>...)</code>
+  <p class="fdesc"><b>Estimate design-aware spatial operating characteristics.</b> Reports operating characteristics, Monte Carlo uncertainty and all failed simulation/refit attempts.</p>
+</article><article class="card" data-export="afs_design_candidates" id="fn-afs_design_candidates">
+  <div class="card-head"><code class="fname">afs_design_candidates</code><span class="badge args">11 args</span></div>
+  <code class="sig">afs_design_candidates(field, <wbr>treatments, <wbr>designs = c(&quot;rcbd&quot;, <wbr>&quot;row_column&quot;, <wbr>&quot;alpha_lattice&quot;, <wbr>&quot;p_rep&quot;), <wbr>constraints = list(), <wbr>n_candidates = 20, <wbr>seed = NULL, <wbr>backend = &quot;auto&quot;, <wbr>...)</code>
+  <p class="fdesc"><b>Generate feasible future-design candidates.</b> Generates multiple candidate randomizations and preserves rejected designs and reasons.</p>
+</article></div><div class="row"><article class="card" data-export="afs_design_evaluate" id="fn-afs_design_evaluate">
+  <div class="card-head"><code class="fname">afs_design_evaluate</code><span class="badge args">13 args</span></div>
+  <code class="sig">afs_design_evaluate(candidates, <wbr>spatial_uncertainty, <wbr>analysis = &quot;recommended&quot;, <wbr>metrics = c(&quot;power&quot;, <wbr>&quot;pev&quot;, <wbr>&quot;sed&quot;, <wbr>&quot;coverage&quot;, <wbr>&quot;rank_accuracy&quot;), <wbr>n_sim = 1000, <wbr>seed = NULL, <wbr>paired_truth = TRUE, <wbr>parallel = FALSE, <wbr>...)</code>
+  <p class="fdesc"><b>Evaluate future designs across spatial uncertainty.</b> Compares candidates under a common uncertainty distribution and keeps candidate-specific failures in the result.</p>
+</article><article class="card" data-export="afs_design_recommend" id="fn-afs_design_recommend">
+  <div class="card-head"><code class="fname">afs_design_recommend</code><span class="badge args">8 args</span></div>
+  <code class="sig">afs_design_recommend(x, <wbr>rule = c(&quot;pareto&quot;, <wbr>&quot;minimax&quot;, <wbr>&quot;weighted&quot;), <wbr>weights = NULL, <wbr>constraints = list(), <wbr>practical_tolerance = NULL, <wbr>...)</code>
+  <p class="fdesc"><b>Recommend future designs transparently.</b> Applies constraints before decision rules and never hides user-supplied value judgments.</p>
+</article></div><header class="mod-head" id="mod-13"><span class="mod-num">13</span>
+    <div><h2>Workflow, reporting &amp; presentation</h2><p>One integrated run, a reproducible report that recomputes nothing, and the package visual identity.</p></div>
+    <span class="mod-count">7 exports</span></header>
+  <div class="row"><article class="card" data-export="afs_workflow" id="fn-afs_workflow">
+  <div class="card-head"><code class="fname">afs_workflow</code><span class="badge args">20 args</span></div>
+  <code class="sig">afs_workflow(data, <wbr>response, <wbr>design = NULL, <wbr>field = NULL, <wbr>genotype = NULL, <wbr>genotype_role = c(&quot;fixed&quot;, <wbr>&quot;random&quot;), <wbr>spatial = c(&quot;auto&quot;, <wbr>&quot;none&quot;, <wbr>&quot;recommended&quot;, <wbr>&quot;full&quot;), <wbr>variogram = c(&quot;auto&quot;, <wbr>&quot;none&quot;), <wbr>uncertainty = c(&quot;none&quot;, <wbr>&quot;bootstrap&quot;, <wbr>&quot;bayes&quot;), <wbr>compare = TRUE, <wbr>seed = NULL, <wbr>strict = TRUE, <wbr>...)</code>
+  <p class="fdesc"><b>Run the integrated design-aware spatial field-trial workflow.</b> Orchestrates existing package estimators while exposing every automatic route and allowing the non-spatial baseline to remain selected.</p>
+</article><article class="card" data-export="afs_report" id="fn-afs_report">
+  <div class="card-head"><code class="fname">afs_report</code><span class="badge args">10 args</span></div>
+  <code class="sig">afs_report(x, <wbr>file = NULL, <wbr>format = c(&quot;md&quot;, <wbr>&quot;html&quot;, <wbr>&quot;docx&quot;), <wbr>sections = &quot;recommended&quot;, <wbr>include_code = TRUE, <wbr>include_routing = TRUE, <wbr>include_session = TRUE, <wbr>...)</code>
+  <p class="fdesc"><b>Generate a reproducible scientific report without recomputing estimates.</b> Extracts authoritative numerical objects and provenance with real Markdown tables and an embedded PNG figure (alternative text included) when the…</p>
+</article></div><div class="row"><article class="card" data-export="afs_palettes" id="fn-afs_palettes">
+  <div class="card-head"><code class="fname">afs_palettes</code><span class="badge args">0 args</span></div>
+  <code class="sig">afs_palettes()</code>
+  <p class="fdesc"><b>Declared colourblind-safe palettes used by every package figure.</b> The declared colourblind-safe palettes behind every package figure, returned as data.</p>
+</article><article class="card" data-export="theme_afs" id="fn-theme_afs">
+  <div class="card-head"><code class="fname">theme_afs</code><span class="badge args">1 arg</span></div>
+  <code class="sig">theme_afs(base_size = 11)</code>
+  <p class="fdesc"><b>Package ggplot2 theme.</b> The package ggplot2 theme: declared units on axes, consistent typography and field colours.</p>
+</article></div><div class="row"><article class="card" data-export="tidy" id="fn-tidy">
+  <div class="card-head"><code class="fname">tidy</code><span class="badge gen">generic · 17 methods</span></div>
+  <code class="sig">tidy(x, <wbr>...)</code>
+  <p class="fdesc"><b>Tidy a result object into an analysis-ready table.</b> Analysis-ready table per result class; interval columns always carry level, type and source.</p>
+</article><article class="card" data-export="glance" id="fn-glance">
+  <div class="card-head"><code class="fname">glance</code><span class="badge gen">generic · 18 methods</span></div>
+  <code class="sig">glance(x, <wbr>...)</code>
+  <p class="fdesc"><b>Tidy a result object into an analysis-ready table.</b> One-row model/result summary per result class, with interval provenance preserved.</p>
+</article></div><div class="row"><article class="card" data-export="autoplot" id="fn-autoplot">
+  <div class="card-head"><code class="fname">autoplot</code><span class="badge gen">re-export · 13 methods</span></div>
+  <code class="sig">autoplot(object, <wbr>...)</code>
+  <p class="fdesc"><b>Objects exported from other packages.</b> Re-exported ggplot2 generic; 13 methods draw the package result classes (see also plot()).</p>
+</article></div></main>
+
+<section class="index"><h2>Alphabetical index — all 92 exports</h2>
+<div class="names"><a href="#fn-afs_anisotropy"><code>afs_anisotropy</code></a><a href="#fn-afs_ar1xar1"><code>afs_ar1xar1</code></a><a href="#fn-afs_ar1xar1_diagnose"><code>afs_ar1xar1_diagnose</code></a><a href="#fn-afs_ar1xar1_profile"><code>afs_ar1xar1_profile</code></a><a href="#fn-afs_bayes_ar1xar1"><code>afs_bayes_ar1xar1</code></a><a href="#fn-afs_bayes_mcmc"><code>afs_bayes_mcmc</code></a><a href="#fn-afs_bayes_prior_sensitivity"><code>afs_bayes_prior_sensitivity</code></a><a href="#fn-afs_bayes_spde"><code>afs_bayes_spde</code></a><a href="#fn-AfsBayesSpec"><code>AfsBayesSpec</code></a><a href="#fn-afs_blue"><code>afs_blue</code></a><a href="#fn-afs_blup"><code>afs_blup</code></a><a href="#fn-afs_bootstrap"><code>afs_bootstrap</code></a><a href="#fn-AfsBootstrapSpec"><code>AfsBootstrapSpec</code></a><a href="#fn-afs_calibration"><code>afs_calibration</code></a><a href="#fn-afs_capabilities"><code>afs_capabilities</code></a><a href="#fn-afs_cokrige"><code>afs_cokrige</code></a><a href="#fn-afs_compare"><code>afs_compare</code></a><a href="#fn-afs_data"><code>afs_data</code></a><a href="#fn-AfsDesign"><code>AfsDesign</code></a><a href="#fn-afs_design"><code>afs_design</code></a><a href="#fn-afs_design_candidates"><code>afs_design_candidates</code></a><a href="#fn-afs_design_evaluate"><code>afs_design_evaluate</code></a><a href="#fn-afs_design_recommend"><code>afs_design_recommend</code></a><a href="#fn-AfsDesignTarget"><code>AfsDesignTarget</code></a><a href="#fn-afs_doctor"><code>afs_doctor</code></a><a href="#fn-afs_effective_dimension"><code>afs_effective_dimension</code></a><a href="#fn-AfsField"><code>AfsField</code></a><a href="#fn-afs_field_map"><code>afs_field_map</code></a><a href="#fn-afs_fit_ar1"><code>afs_fit_ar1</code></a><a href="#fn-afs_fit_ar1xar1"><code>afs_fit_ar1xar1</code></a><a href="#fn-afs_fit_baseline"><code>afs_fit_baseline</code></a><a href="#fn-afs_fit_classical"><code>afs_fit_classical</code></a><a href="#fn-afs_fit_geostat"><code>afs_fit_geostat</code></a><a href="#fn-afs_fit_mixed"><code>afs_fit_mixed</code></a><a href="#fn-afs_fit_rowcol"><code>afs_fit_rowcol</code></a><a href="#fn-afs_fit_spatial_glmm"><code>afs_fit_spatial_glmm</code></a><a href="#fn-afs_fit_spats"><code>afs_fit_spats</code></a><a href="#fn-afs_fit_spde"><code>afs_fit_spde</code></a><a href="#fn-afs_heatmap"><code>afs_heatmap</code></a><a href="#fn-afs_heritability"><code>afs_heritability</code></a><a href="#fn-afs_influence"><code>afs_influence</code></a><a href="#fn-afs_krige"><code>afs_krige</code></a><a href="#fn-afs_krige_block"><code>afs_krige_block</code></a><a href="#fn-afs_krige_cv"><code>afs_krige_cv</code></a><a href="#fn-afs_krige_surface"><code>afs_krige_surface</code></a><a href="#fn-afs_layout"><code>afs_layout</code></a><a href="#fn-afs_local_anomaly"><code>afs_local_anomaly</code></a><a href="#fn-afs_model_boot"><code>afs_model_boot</code></a><a href="#fn-AfsModelSpec"><code>AfsModelSpec</code></a><a href="#fn-afs_moran"><code>afs_moran</code></a><a href="#fn-afs_neighbor_map"><code>afs_neighbor_map</code></a><a href="#fn-afs_outlier"><code>afs_outlier</code></a><a href="#fn-afs_palettes"><code>afs_palettes</code></a><a href="#fn-afs_pev"><code>afs_pev</code></a><a href="#fn-afs_plan"><code>afs_plan</code></a><a href="#fn-afs_posterior_decision"><code>afs_posterior_decision</code></a><a href="#fn-afs_posterior_summary"><code>afs_posterior_summary</code></a><a href="#fn-afs_power"><code>afs_power</code></a><a href="#fn-afs_precision_boot"><code>afs_precision_boot</code></a><a href="#fn-afs_precision_gain"><code>afs_precision_gain</code></a><a href="#fn-afs_rank_boot"><code>afs_rank_boot</code></a><a href="#fn-afs_rank_stability"><code>afs_rank_stability</code></a><a href="#fn-afs_regression_krige"><code>afs_regression_krige</code></a><a href="#fn-afs_report"><code>afs_report</code></a><a href="#fn-afs_residual_map"><code>afs_residual_map</code></a><a href="#fn-afs_robust_sensitivity"><code>afs_robust_sensitivity</code></a><a href="#fn-afs_roles"><code>afs_roles</code></a><a href="#fn-afs_sed"><code>afs_sed</code></a><a href="#fn-afs_simulate"><code>afs_simulate</code></a><a href="#fn-afs_simulate_design"><code>afs_simulate_design</code></a><a href="#fn-afs_simulate_field"><code>afs_simulate_field</code></a><a href="#fn-afs_simulate_spatial"><code>afs_simulate_spatial</code></a><a href="#fn-AfsSpatialPlan"><code>AfsSpatialPlan</code></a><a href="#fn-afs_spatial_residuals"><code>afs_spatial_residuals</code></a><a href="#fn-afs_spatial_signal"><code>afs_spatial_signal</code></a><a href="#fn-afs_spatial_trend"><code>afs_spatial_trend</code></a><a href="#fn-afs_trend"><code>afs_trend</code></a><a href="#fn-afs_validate"><code>afs_validate</code></a><a href="#fn-afs_variogram"><code>afs_variogram</code></a><a href="#fn-afs_variogram_boot"><code>afs_variogram_boot</code></a><a href="#fn-afs_variogram_candidates"><code>afs_variogram_candidates</code></a><a href="#fn-afs_variogram_cloud"><code>afs_variogram_cloud</code></a><a href="#fn-afs_variogram_directional"><code>afs_variogram_directional</code></a><a href="#fn-afs_variogram_fit"><code>afs_variogram_fit</code></a><a href="#fn-afs_variogram_nested"><code>afs_variogram_nested</code></a><a href="#fn-afs_variogram_rank"><code>afs_variogram_rank</code></a><a href="#fn-AfsVariogramSpec"><code>AfsVariogramSpec</code></a><a href="#fn-afs_workflow"><code>afs_workflow</code></a><a href="#fn-autoplot"><code>autoplot</code></a><a href="#fn-glance"><code>glance</code></a><a href="#fn-theme_afs"><code>theme_afs</code></a><a href="#fn-tidy"><code>tidy</code></a></div></section>
+
+<footer>agriFieldSpatial 1.1.0 · Walter Esfrain Pereira &amp; Magali Haidee Pereira Martinez · MIT.
+Signatures extracted from <code>formals()</code> and titles/descriptions from the package Rd files;
+coverage checked against NAMESPACE (92/92, 0 omissions).
+Colour scheme: A · Parcela & Grade (#F7F3E8 / #2E6B34 / #8A5A2B / #D9A441).</footer>
+</div></body></html>
