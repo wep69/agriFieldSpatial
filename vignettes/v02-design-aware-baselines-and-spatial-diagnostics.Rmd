@@ -9,6 +9,23 @@ vignette: >
 bibliography: references.bib
 ---
 
+> **Execution status (declared).** This vignette contains 25 knitr chunks (1 visible executed, 0 setup, 24 with `eval=FALSE`) and 1 plain r reference fences that never execute. Non-executed code is reference material: the reference blocks repeat the baseline/diagnostic workflow at teaching length and include optional-backend routes. No output from non-executed code is presented as computed at build time.
+
+```{r fase4-executed}
+library(agriFieldSpatial)
+data(afs_wheat_grid)
+d <- afs_data(afs_wheat_grid, "yield", "plot_id", row = "row", col = "col",
+              block = "block", genotype = "genotype")
+des <- afs_design(d, "rcbd", block = "block", genotype = "genotype",
+                  fixed = "genotype", random = "block")
+desf <- afs_design(d, "rcbd", block = "block", genotype = "genotype",
+                   fixed = c("block", "genotype"))
+m <- afs_fit_classical(yield ~ factor(block) + factor(genotype), d, desf)
+afs_moran(m, permutations = 99, seed = 1)
+afs_spatial_signal(m, tests = c("moran", "trend"), permutations = 99,
+                   seed = 1)
+```
+
 # 1. Why version 0.2.0 begins with a baseline
 
 Field experiments are spatial by construction, but a spatially arranged experiment is not automatically a spatially correlated experiment. Blocks, replicates, checks, genotypes, treatments, whole plots, and other randomization structures can create systematic differences across the field even when no residual spatial process remains after the experimental design has been represented correctly.

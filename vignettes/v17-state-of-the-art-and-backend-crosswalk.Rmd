@@ -14,6 +14,13 @@ knitr::opts_chunk$set(collapse = TRUE, comment = "#>")
 library(agriFieldSpatial)
 ```
 
+> **Execution status (declared).** This vignette contains 2 knitr chunks (1 visible executed, 1 setup, 0 with `eval=FALSE`) and 0 plain r reference fences that never execute. Non-executed code is reference material: the reference material is a backend crosswalk table; capability routing is demonstrated by the executed chunk. No output from non-executed code is presented as computed at build time.
+
+```{r fase4-executed}
+library(agriFieldSpatial)
+afs_capabilities(details = FALSE)
+```
+
 # 1. Why a backend crosswalk is necessary
 
 `agriFieldSpatial` is an orchestration package. Its value does not come from replacing every mature spatial, mixed-model, simulation, or design package with an internal copy. It comes from making scientific roles explicit, translating only models that can be translated without changing meaning, retaining parameterization metadata, and comparing equivalent operations with independent numerical checks.

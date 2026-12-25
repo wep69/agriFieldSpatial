@@ -14,6 +14,17 @@ knitr::opts_chunk$set(collapse = TRUE, comment = "#>")
 library(agriFieldSpatial)
 ```
 
+> **Execution status (declared).** This vignette contains 15 knitr chunks (1 visible executed, 1 setup, 13 with `eval=FALSE`) and 0 plain r reference fences that never execute. Non-executed code is reference material: production simulation sizes are longer than a vignette build allows; the executed chunk uses a declared small n_sim. No output from non-executed code is presented as computed at build time.
+
+```{r fase4-executed}
+library(agriFieldSpatial)
+cand <- afs_simulate_design("rcbd", c("A", "B"), reps = 4, seed = 1)
+truth <- list(intercept = 10, treatment_effects = c(A = 0, B = .8),
+              response = list(family = "gaussian", sd = 1))
+afs_power(cand, truth, effect = c("A", "B"), n_sim = 20, target = "test",
+          seed = 2)
+```
+
 # 1. Why simulation is a scientific layer rather than a plotting convenience
 
 A field trial is observed only once, but a design decision concerns what would happen over many plausible realizations of the experiment. Release 0.9.0 therefore treats simulation as a formal scientific layer. The simulator stores the truth used to generate each response, the spatial component, the observation-noise component, the randomization seed, the design provenance, and failures in subsequent analyses. A simulated response without retained truth can be useful for illustration, but it cannot support an operating-characteristic study because bias, coverage, power, and selection accuracy require a known target.

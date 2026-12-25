@@ -9,6 +9,18 @@ vignette: >
 bibliography: references.bib
 ---
 
+> **Execution status (declared).** This vignette contains 5 knitr chunks (1 visible executed, 0 setup, 4 with `eval=FALSE`) and 0 plain r reference fences that never execute. Non-executed code is reference material: INLA/MCMC/NNGP fits need declared priors and optional heavy backends; the executed chunk calibrates the posterior HDI at declared small sizes instead. No output from non-executed code is presented as computed at build time.
+
+```{r fase4-executed}
+library(agriFieldSpatial)
+## Known-truth calibration of the posterior HDI under a declared prior
+## (small declared sizes; see afs_calibration() for the full contract).
+afs_calibration(n_sim = 8, B = 39, seed = 11,
+                truth = list(genotype_effects = c(A = 0, B = .4, C = .8,
+                                                  D = 1.2)),
+                prior = list(mean = 0, sd = 5))
+```
+
 # 1. Why a Bayesian layer belongs after design, diagnostics, and bootstrap
 
 A Bayesian spatial model is not a substitute for understanding the field design. In `agriFieldSpatial`, release 0.8.0 comes after the design-aware baseline, residual diagnostics, variography, kriging, field-trial spatial models, comparative precision analysis, influence diagnostics, and dependence-aware bootstrap. This ordering matters because priors and latent fields cannot repair an undefined experimental unit or a treatment effect confounded with position.

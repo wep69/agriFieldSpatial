@@ -14,6 +14,20 @@ knitr::opts_chunk$set(collapse = TRUE, comment = "#>")
 library(agriFieldSpatial)
 ```
 
+> **Execution status (declared).** This vignette contains 4 knitr chunks (1 visible executed, 1 setup, 2 with `eval=FALSE`) and 0 plain r reference fences that never execute. Non-executed code is reference material: the reference blocks write report files in several formats; the executed chunk writes to a tempfile. No output from non-executed code is presented as computed at build time.
+
+```{r fase4-executed}
+library(agriFieldSpatial)
+ev <- structure(list(
+  summary = tibble::tibble(candidate_id = c("A", "B"), power = c(.8, .85),
+    power_mcse = c(.03, .03), n_attempted = c(100L, 100L),
+    n_success = c(99L, 100L)),
+  metrics = "power", paired_truth = TRUE, n_sim = 100,
+  routing_log = tibble::tibble(step = "demo")),
+  class = "afs_design_evaluation")
+afs_report(ev, file = tempfile(fileext = ".md"), format = "md")
+```
+
 # 1. Why reporting is part of the statistical contract
 
 A spatial field-trial analysis can be numerically correct and still be scientifically unreproducible if its design roles, coordinate units, covariance parameterization, seed, optional backend, or automatic routing decisions are missing from the report. Release 1.0.0 freezes the reporting contract introduced in 0.9.0: communication is extraction of an already-computed scientific object rather than a new analytical stage.

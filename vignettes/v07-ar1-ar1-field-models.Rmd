@@ -8,6 +8,23 @@ vignette: >
 bibliography: references.bib
 ---
 
+> **Execution status (declared).** This vignette contains 1 knitr chunks (1 visible executed, 0 setup, 0 with `eval=FALSE`) and 13 plain r reference fences that never execute. Non-executed code is reference material: estimating both AR1xAR1 correlations by native profile REML takes about a minute on the wheat grid, so the reference fits are not run at build time. No output from non-executed code is presented as computed at build time.
+
+```{r fase4-executed}
+library(agriFieldSpatial)
+data(afs_ar1xar1_truth)
+d <- afs_data(afs_ar1xar1_truth, "yield", "plot_id", row = "row", col = "col",
+              block = "block", treatment = "treatment")
+des <- afs_design(d, "rcbd", block = "block", treatment = "treatment",
+                  fixed = "treatment", random = "block")
+## Fixed-rho fit executes here; estimating both rhos by native profile
+## REML (~1 min on the wheat grid) is the declared heavy route below.
+m_fixed <- afs_fit_ar1xar1(yield ~ treatment, d, des,
+                           spec = afs_ar1xar1(rho_row = .5, rho_col = .3,
+                                              estimate = "none"))
+afs_ar1xar1_diagnose(m_fixed)
+```
+
 > **Release:** `agriFieldSpatial` 0.5.0  
 > **Scope:** package-native Gaussian REML reference/profile solver plus explicitly gated validation backends.  
 > **Data status:** examples use deterministic teaching data, not experimental evidence.

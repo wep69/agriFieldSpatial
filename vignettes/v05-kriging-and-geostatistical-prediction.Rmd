@@ -13,6 +13,22 @@ vignette: >
 knitr::opts_chunk$set(collapse = TRUE, comment = "#>", eval = FALSE)
 ```
 
+> **Execution status (declared).** This vignette contains 2 knitr chunks (1 visible executed, 1 setup, 0 with `eval=FALSE`, plus a declared global `eval=FALSE` in the setup) and 22 plain r reference fences that never execute. Non-executed code is reference material: the reference blocks are shown under a declared global eval=FALSE and include optional gstat routes; native kriging is demonstrated by the executed chunk. No output from non-executed code is presented as computed at build time.
+
+```{r fase4-executed, eval=TRUE}
+library(agriFieldSpatial)
+data(afs_wheat_grid)
+d <- afs_data(afs_wheat_grid, "yield", "plot_id", row = "row", col = "col",
+              block = "block", genotype = "genotype")
+des <- afs_design(d, "rcbd", block = "block", genotype = "genotype",
+                  fixed = "genotype", random = "block")
+desf <- afs_design(d, "rcbd", block = "block", genotype = "genotype",
+                   fixed = c("block", "genotype"))
+m <- afs_fit_classical(yield ~ factor(block) + factor(genotype), d, desf)
+vf <- afs_variogram_fit(afs_variogram(m, n_lags = 8), family = "exponential")
+afs_krige(d, vf, newdata = data.frame(row = 2, col = 2), backend = "native")
+```
+
 # 1. Why kriging needs a field-trial safeguard
 
 Kriging is a powerful predictor. In agricultural experiments, that power creates a specific risk: a spatial surface fitted to raw yield can reproduce treatment allocation or genotype differences when those effects are spatially structured. Subtracting that surface before the experimental analysis can therefore remove part of the signal the experiment was designed to estimate.

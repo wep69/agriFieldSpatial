@@ -13,6 +13,23 @@ vignette: >
 knitr::opts_chunk$set(collapse = TRUE, comment = "#>", eval = FALSE)
 ```
 
+> **Execution status (declared).** This vignette contains 2 knitr chunks (1 visible executed, 1 setup, 0 with `eval=FALSE`, plus a declared global `eval=FALSE` in the setup) and 19 plain r reference fences that never execute. Non-executed code is reference material: the reference blocks are shown under a declared global eval=FALSE; directional support and anisotropy are demonstrated by the executed chunk. No output from non-executed code is presented as computed at build time.
+
+```{r fase4-executed, eval=TRUE}
+library(agriFieldSpatial)
+data(afs_wheat_grid)
+d <- afs_data(afs_wheat_grid, "yield", "plot_id", row = "row", col = "col",
+              block = "block", genotype = "genotype")
+des <- afs_design(d, "rcbd", block = "block", genotype = "genotype",
+                  fixed = "genotype", random = "block")
+desf <- afs_design(d, "rcbd", block = "block", genotype = "genotype",
+                   fixed = c("block", "genotype"))
+m <- afs_fit_classical(yield ~ factor(block) + factor(genotype), d, desf)
+dv <- afs_variogram_directional(m, alpha = c(0, 45, 90, 135))
+afs_anisotropy(dv)
+afs_variogram_nested(components = c("exponential", "spherical"))
+```
+
 # 1. Why a separate anisotropy vignette exists
 
 A field can vary differently along crop rows than across them. Drainage, slope, irrigation, machinery traffic, wind exposure, soil-forming processes, plot geometry, and management history can generate direction-dependent spatial continuity. That observation is agronomically plausible, but it does not justify fitting an anisotropic covariance automatically.

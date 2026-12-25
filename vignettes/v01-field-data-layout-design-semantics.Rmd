@@ -14,6 +14,8 @@ knitr::opts_chunk$set(collapse=TRUE, comment="#>")
 library(agriFieldSpatial)
 ```
 
+> **Execution status (declared).** This vignette contains 20 knitr chunks (17 visible executed, 1 setup, 2 with `eval=FALSE`) and 1 plain r reference fences that never execute. Non-executed code is reference material: the remaining blocks are reference workflows shown for reading, not run at build time. No output from non-executed code is presented as computed at build time.
+
 # 1. Purpose
 
 This focused vignette develops the foundation used by every later spatial model in `agriFieldSpatial`: canonical data, physical layout, experimental-unit semantics, randomization roles, stable validation, and analysis planning. It is narrower than the central tutorial but goes deeper into the objects introduced in release 0.1.0.

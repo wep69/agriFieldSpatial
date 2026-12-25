@@ -8,6 +8,24 @@ vignette: >
 bibliography: references.bib
 ---
 
+> **Execution status (declared).** This vignette contains 1 knitr chunks (1 visible executed, 0 setup, 0 with `eval=FALSE`) and 8 plain r reference fences that never execute. Non-executed code is reference material: INLA/glmmTMB are optional heavy backends; the executed chunk runs the SPDE fit only under the declared heavy opt-in and prints a SKIP otherwise. No output from non-executed code is presented as computed at build time.
+
+```{r fase4-executed}
+library(agriFieldSpatial)
+data(afs_matern_truth)
+xy <- afs_data(afs_matern_truth, "yield", "plot_id", x = "x", y = "y",
+               genotype = "genotype")
+des_xy <- afs_design(xy, "custom", genotype = "genotype", fixed = "genotype")
+if (identical(Sys.getenv("AGRIFIELDSPATIAL_RUN_HEAVY_EXAMPLES"), "true") &&
+    requireNamespace("INLA", quietly = TRUE)) {
+  afs_fit_spde(yield ~ genotype, xy, des_xy, coordinates = c("x", "y"),
+               prior_range = c(20, .05), prior_sigma = c(5, .05))
+} else {
+  cat("SKIP (declared): INLA SPDE fit not run; set",
+      "AGRIFIELDSPATIAL_RUN_HEAVY_EXAMPLES=true with INLA installed.\n")
+}
+```
+
 > **Release:** `agriFieldSpatial` 0.5.0  
 > **Validation tier:** advanced/Tier 2.  
 > **Backends:** optional INLA and `glmmTMB`; never installed automatically.

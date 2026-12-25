@@ -8,6 +8,23 @@ vignette: >
   %\VignetteEncoding{UTF-8}
 ---
 
+> **Execution status (declared).** This vignette contains 1 knitr chunks (1 visible executed, 0 setup, 0 with `eval=FALSE`) and 12 plain r reference fences that never execute. Non-executed code is reference material: the reference blocks include delete-and-refit and simulation routes that are longer than a vignette build allows. No output from non-executed code is presented as computed at build time.
+
+```{r fase4-executed}
+library(agriFieldSpatial)
+data(afs_wheat_grid)
+d <- afs_data(afs_wheat_grid, "yield", "plot_id", row = "row", col = "col",
+              block = "block", genotype = "genotype")
+des <- afs_design(d, "rcbd", block = "block", genotype = "genotype",
+                  fixed = "genotype", random = "block")
+desf <- afs_design(d, "rcbd", block = "block", genotype = "genotype",
+                   fixed = c("block", "genotype"))
+m <- afs_fit_classical(yield ~ factor(block) + factor(genotype), d, desf)
+afs_influence(m, unit = "plot", method = "approx")
+afs_outlier(m, method = "standardized")
+afs_spatial_residuals(m)
+```
+
 # 1. Why influence is not the same as error
 
 A field-trial observation can look unusual for several scientifically different reasons. A plot may contain a transcription or measurement problem, but it may also have legitimate crop damage, unusual soil depth, drainage, border exposure, disease pressure, a spatial transition, or high leverage because of the randomization. The purpose of the 0.7.0 influence layer is therefore **diagnosis and sensitivity**, not automatic removal.

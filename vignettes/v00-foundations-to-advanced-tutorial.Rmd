@@ -14,6 +14,8 @@ knitr::opts_chunk$set(collapse = TRUE, comment = "#>")
 library(agriFieldSpatial)
 ```
 
+> **Execution status (declared).** This vignette contains 31 knitr chunks (19 visible executed, 1 setup, 11 with `eval=FALSE`) and 3 plain r reference fences that never execute. Non-executed code is reference material: the remaining blocks are reference workflows (optional backends, longer fits and later-module calls) shown for reading, not run at build time. No output from non-executed code is presented as computed at build time.
+
 # 1. Why this tutorial exists
 
 Spatial analysis of agricultural field trials becomes difficult when several legitimate scientific questions are introduced at the same time: what was randomized, which observation is the experimental unit, how plots are arranged in the field, whether field trend remains after the design-based mean structure is represented, what type of spatial dependence is plausible, whether that dependence changes treatment or genotype inference, and whether the apparent improvement is stable enough to influence a future experiment.

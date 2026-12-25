@@ -8,6 +8,23 @@ vignette: >
   %\VignetteEncoding{UTF-8}
 ---
 
+> **Execution status (declared).** This vignette contains 1 knitr chunks (1 visible executed, 0 setup, 0 with `eval=FALSE`) and 12 plain r reference fences that never execute. Non-executed code is reference material: production bootstrap sizes (B >= 999) are longer than a vignette build allows; the executed chunk uses a declared smoke size. No output from non-executed code is presented as computed at build time.
+
+```{r fase4-executed}
+library(agriFieldSpatial)
+data(afs_wheat_grid)
+d <- afs_data(afs_wheat_grid, "yield", "plot_id", row = "row", col = "col",
+              block = "block", genotype = "genotype")
+des <- afs_design(d, "rcbd", block = "block", genotype = "genotype",
+                  fixed = "genotype", random = "block")
+desf <- afs_design(d, "rcbd", block = "block", genotype = "genotype",
+                   fixed = c("block", "genotype"))
+m <- afs_fit_classical(yield ~ factor(block) + factor(genotype), d, desf)
+## B = 19 is a declared smoke size (warning shown; use B >= 999 in work).
+afs_bootstrap(m, method = "parametric", B = 19, seed = 1)
+afs_rank_boot(m, B = 19, top_k = 3, seed = 1)
+```
+
 # 1. Why ordinary iid plot bootstrap is often wrong
 
 Field-trial observations are not an exchangeable bag of numbers. Their dependence arises from randomization, blocks, rows and columns, repeated field management, and spatial correlation. Resampling individual plots independently can destroy exactly the structure that the analysis is trying to represent.
