@@ -20,7 +20,17 @@ afs_fit_spde(formula, data, design = NULL, coordinates = c("x", "y"),
 \value{A Tier-2 \code{afs_model} retaining the mesh, SPDE model, priors, stack, spatial summaries, and diagnostics.}
 \description{Fits a continuous-space Matern field through the INLA SPDE representation. Mesh and prior choices remain part of the scientific output.}
 \examples{
-\dontrun{afs_fit_spde(yield ~ genotype,field_xy,design_xy,coordinates=c("x","y"))}
-\dontrun{afs_fit_spde(yield ~ genotype,field_xy,design_xy,prior_range=c(20,.05),prior_sigma=c(5,.05))}
-\dontrun{afs_spatial_trend(afs_fit_spde(yield ~ genotype,field_xy,design_xy),se=TRUE)}
+data(afs_matern_truth)
+xy <- afs_data(afs_matern_truth, "yield", "plot_id", x = "x", y = "y",
+               genotype = "genotype")
+des_xy <- afs_design(xy, "custom", genotype = "genotype", fixed = "genotype")
+## INLA SPDE fit: heavy optional backend, declared opt-in only.
+if (identical(Sys.getenv("AGRIFIELDSPATIAL_RUN_HEAVY_EXAMPLES"), "true") && requireNamespace("INLA", quietly = TRUE)) {
+  m <- afs_fit_spde(yield ~ genotype, xy, des_xy, coordinates = c("x", "y"),
+                    prior_range = c(20, .05), prior_sigma = c(5, .05))
+  afs_spatial_trend(m, se = TRUE)
+} else {
+  cat("SKIP (declared): INLA SPDE fit not run; set",
+      "AGRIFIELDSPATIAL_RUN_HEAVY_EXAMPLES=true with INLA installed.\n")
+}
 }

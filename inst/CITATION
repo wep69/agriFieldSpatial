@@ -1,9 +1,27 @@
 citHeader("To cite agriFieldSpatial in publications, use:")
 
+## The version is read from the installed package metadata so the citation
+## can never drift from the build being cited; development builds
+## (x.y.z.900n) are declared as such.
+pkg_version <- if (!is.null(meta$Version)) meta$Version else "1.0.0.9008"
+dev_suffix <- if (grepl("\\.900[0-9]+$", pkg_version)) " (development)" else ""
+
 bibentry(
   bibtype = "Manual",
   title = "agriFieldSpatial: Design-Aware Spatial Workflows for Agricultural Field Experiments",
-  author = c(person("Walter", "Esfrain Pereira"), person("Magali Haidee", "Pereira Martinez")),
+  author = c(
+    person("Walter", "Esfrain Pereira",
+           comment = c(ORCID = "0000-0003-1085-0191")),
+    person("Magali Haidee", "Pereira Martinez",
+           comment = c(ORCID = "0009-0009-5419-959X"))
+  ),
   year = "2026",
-  note = "R package version 1.0.0"
+  note = paste0("R package version ", pkg_version, dev_suffix),
+  url = "https://github.com/wep69/agriFieldSpatial",
+  textVersion = paste0(
+    "Pereira WE, Pereira Martinez MH (2026). ",
+    "agriFieldSpatial: Design-Aware Spatial Workflows for Agricultural ",
+    "Field Experiments. R package version ", pkg_version, dev_suffix, ". ",
+    "https://github.com/wep69/agriFieldSpatial"
+  )
 )

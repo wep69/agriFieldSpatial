@@ -1,6 +1,8 @@
 test_that("Bayesian AR1xAR1 prior contract is explicit", {
   data(afs_wheat_grid); d<-afs_data(afs_wheat_grid,"yield","plot_id",row="row",col="col",block="block",genotype="genotype")
-  expect_error(afs_bayes_ar1xar1(yield~genotype,d,prior_rho_col=c(0,.7),prior_precision=c(5,.05)),class="AFS_E_BACKEND_MISSING")
+  # Prior validation precedes the backend check (Fase 1, B9): a missing
+  # prior is AFS_E_BAYES_PRIOR even where INLA is absent.
+  expect_error(afs_bayes_ar1xar1(yield~genotype,d,prior_rho_col=c(0,.7),prior_precision=c(5,.05)),class="AFS_E_BAYES_PRIOR")
   # Prior helper itself is backend independent.
   expect_error(agriFieldSpatial:::afs_bayes_rho_prior(NULL,"prior_rho_row"),class="AFS_E_BAYES_PRIOR")
   expect_equal(agriFieldSpatial:::afs_bayes_rho_prior(c(0,.5),"p")$sd,.5)

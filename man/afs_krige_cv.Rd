@@ -4,7 +4,7 @@
 \usage{
 afs_krige_cv(x, model, folds = c("loo", "kfold", "spatial_block"),
   k = 5, block = NULL, seed = NULL,
-  metrics = c("rmse", "mae", "bias", "mspe", "coverage", "std_error"),
+  metrics = c("rmse", "mae", "bias", "mspe", "coverage", "std_error", "bias_z"),
   backend = "auto", ...)
 }
 \arguments{

@@ -83,7 +83,7 @@ afs_simulate_spatial <- function(layout, model = "matern", variance = 1,
     }
   } else {
     if (!requireNamespace("gstat", quietly = TRUE)) afs_abort("AFS_E_BACKEND_MISSING", "Backend `gstat` is not installed.")
-    if (!fam %in% c("exponential","gaussian","spherical","matern")) afs_abort("AFS_E_BACKEND_CAPABILITY", "The 1.0.0 public gstat simulation adapter is validated for exponential, Gaussian, spherical, and Matérn covariance families.")
+    if (!fam %in% c("exponential","gaussian","spherical","matern")) afs_abort("AFS_E_BACKEND_CAPABILITY", "The 1.0.0 public gstat simulation adapter is validated for exponential, Gaussian, spherical, and Matern covariance families.")
     gcode <- c(exponential="Exp", gaussian="Gau", spherical="Sph", matern="Mat")[[fam]]
     kappa <- if (fam == "matern") as.numeric(shape %||% 0.5) else 0.5
     vm <- gstat::vgm(psill=variance, model=gcode, range=range, nugget=nugget, kappa=kappa, anis=if(is.null(anisotropy)) NULL else c(anisotropy$angle, 1/as.numeric(anisotropy$ratio)))

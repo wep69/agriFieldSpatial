@@ -19,11 +19,13 @@
     ),
     tier = c(1,1,1,1,1,1,2,2,3,3,3,3,3,3,3,3,2,2,3,3),
     bounded = c(FALSE,TRUE,TRUE,TRUE,TRUE,TRUE,TRUE,TRUE,TRUE,TRUE,TRUE,TRUE,FALSE,FALSE,FALSE,FALSE,TRUE,TRUE,TRUE,TRUE),
-    covariance_valid = c(TRUE,TRUE,TRUE,TRUE,TRUE,TRUE,TRUE,TRUE,TRUE,TRUE,TRUE,TRUE,FALSE,FALSE,FALSE,FALSE,TRUE,TRUE,TRUE,TRUE),
-    kriging_admissible = c(TRUE,TRUE,TRUE,TRUE,TRUE,TRUE,TRUE,TRUE,TRUE,TRUE,TRUE,TRUE,FALSE,FALSE,FALSE,FALSE,TRUE,TRUE,TRUE,TRUE),
-    simulation_admissible = c(TRUE,TRUE,TRUE,TRUE,TRUE,TRUE,TRUE,TRUE,TRUE,TRUE,TRUE,TRUE,FALSE,FALSE,FALSE,FALSE,TRUE,TRUE,TRUE,TRUE),
+    # cos(2*pi*h/range) is not positive definite in R^2 in general: periodic is
+    # registered for screening only, never as a kriging/simulation covariance.
+    covariance_valid = c(TRUE,TRUE,TRUE,TRUE,TRUE,TRUE,TRUE,TRUE,TRUE,TRUE,TRUE,FALSE,FALSE,FALSE,FALSE,FALSE,TRUE,TRUE,TRUE,TRUE),
+    kriging_admissible = c(TRUE,TRUE,TRUE,TRUE,TRUE,TRUE,TRUE,TRUE,TRUE,TRUE,TRUE,FALSE,FALSE,FALSE,FALSE,FALSE,TRUE,TRUE,TRUE,TRUE),
+    simulation_admissible = c(TRUE,TRUE,TRUE,TRUE,TRUE,TRUE,TRUE,TRUE,TRUE,TRUE,TRUE,FALSE,FALSE,FALSE,FALSE,FALSE,TRUE,TRUE,TRUE,TRUE),
     recommended = c(FALSE,TRUE,TRUE,TRUE,TRUE,TRUE,FALSE,FALSE,FALSE,FALSE,FALSE,FALSE,FALSE,FALSE,FALSE,FALSE,FALSE,FALSE,FALSE,FALSE),
-    native_fit = c(FALSE,TRUE,TRUE,TRUE,TRUE,TRUE,TRUE,TRUE,TRUE,TRUE,FALSE,TRUE,FALSE,FALSE,FALSE,FALSE,TRUE,TRUE,FALSE,FALSE),
+    native_fit = c(FALSE,TRUE,TRUE,TRUE,TRUE,TRUE,TRUE,TRUE,TRUE,TRUE,FALSE,FALSE,FALSE,FALSE,FALSE,FALSE,TRUE,TRUE,FALSE,FALSE),
     gstat_fit = c(TRUE,TRUE,TRUE,TRUE,TRUE,TRUE,TRUE,TRUE,TRUE,TRUE,TRUE,TRUE,TRUE,TRUE,TRUE,TRUE,FALSE,FALSE,FALSE,FALSE),
     geoR_fit = c(FALSE,TRUE,TRUE,TRUE,TRUE,TRUE,TRUE,FALSE,TRUE,FALSE,FALSE,FALSE,TRUE,FALSE,TRUE,FALSE,TRUE,TRUE,TRUE,TRUE),
     shape_parameter = c(FALSE,FALSE,FALSE,FALSE,TRUE,TRUE,FALSE,FALSE,FALSE,FALSE,FALSE,FALSE,FALSE,FALSE,TRUE,FALSE,TRUE,TRUE,TRUE,TRUE),
@@ -150,18 +152,32 @@ afs_vgm_auto_lags <- function(pairs, cutoff = NULL, width = NULL, n_lags = NULL)
   if (is.null(cutoff)) cutoff <- 0.5 * maxd
   if (!is.numeric(cutoff) || length(cutoff) != 1L || !is.finite(cutoff) || cutoff <= 0) afs_abort("AFS_E_ARGUMENT", "`cutoff` must be NULL or a positive finite scalar.")
   cutoff <- min(cutoff, maxd)
+  # A bin width below the smallest pair distance only creates empty leading
+  # bins; floor the automatic width at that distance.
+  min_pos <- min(pairs$distance[pairs$distance > 0], na.rm=TRUE)
   if (is.null(width) && is.null(n_lags)) {
     nobs <- max(pairs$i, pairs$j)
     n_lags <- max(6L, min(15L, as.integer(round(sqrt(nobs)))))
   }
+  requested_n_lags <- n_lags
   if (!is.null(n_lags)) {
     if (!is.numeric(n_lags) || length(n_lags) != 1L || !is.finite(n_lags) || n_lags < 2 || n_lags != as.integer(n_lags)) afs_abort("AFS_E_ARGUMENT", "`n_lags` must be NULL or an integer >= 2.")
     n_lags <- as.integer(n_lags)
+    # An explicit n_lags is honoured exactly (width = cutoff / n_lags), even
+    # when that width is below the smallest pair distance and some leading
+    # bins are empty; flooring the width silently returned fewer lags.
     if (is.null(width)) width <- cutoff / n_lags
+    else if (abs(width * n_lags - cutoff) > 1e-8 * max(1, cutoff)) {
+      afs_warn("AFS_W_VARIOGRAM_UNSTABLE", paste0(
+        "Both `width` (", signif(width, 4), ") and `n_lags` (", n_lags,
+        ") were supplied but width * n_lags != cutoff (", signif(cutoff, 4),
+        "); bins follow `width` and the realised lag count may differ from `n_lags`."))
+    }
   }
   if (!is.numeric(width) || length(width) != 1L || !is.finite(width) || width <= 0) afs_abort("AFS_E_ARGUMENT", "`width` must be NULL or a positive finite scalar.")
   if (is.null(n_lags)) n_lags <- max(2L, as.integer(ceiling(cutoff / width)))
-  list(cutoff = cutoff, width = width, n_lags = n_lags)
+  list(cutoff = cutoff, width = width, n_lags = n_lags,
+       requested_n_lags = if (is.null(requested_n_lags)) NULL else as.integer(requested_n_lags))
 }
 
 afs_vgm_direction_distance <- function(angle, alpha) {
@@ -174,10 +190,16 @@ afs_vgm_estimate_bin <- function(diff, estimator) {
   if (!n) return(NA_real_)
   if (estimator == "matheron") return(0.5 * mean(diff^2))
   if (estimator == "cressie") {
+    # Cressie-Hawkins: gamma = 0.5 * (mean |diff|^0.5)^4 / (0.457 + ...).
+    # The 0.5 factor is essential; without it the estimator is ~2x gamma.
     den <- 0.457 + 0.494 / n + 0.045 / (n^2)
-    return((mean(sqrt(abs(diff)))^4) / den)
+    return(0.5 * (mean(sqrt(abs(diff)))^4) / den)
   }
-  if (estimator == "modulus") return(0.5 * mean(abs(diff))^2)
+  if (estimator == "modulus") {
+    # Under Gaussian differences E[(mean|diff|)^2] = 4*gamma/pi, hence the
+    # pi/4 correction (0.5 would estimate 2*gamma/pi ~ 0.64*gamma).
+    return((pi / 4) * mean(abs(diff))^2)
+  }
   afs_abort("AFS_E_ARGUMENT", paste0("Unsupported native empirical estimator `", estimator, "`."))
 }
 
@@ -217,7 +239,9 @@ afs_vgm_bin_pairs <- function(pairs, lag, estimator, alpha = NULL, tol.hor = 22.
 }
 
 afs_vgm_fraction <- function(h, family, range, shape = NULL) {
+  dm <- dim(h)
   h <- pmax(as.numeric(h), 0)
+  if (!is.null(dm)) dim(h) <- dm
   range <- max(as.numeric(range), sqrt(.Machine$double.eps))
   u <- h / range
   family <- afs_vgm_family_row(family)$family[[1L]]
@@ -266,11 +290,19 @@ afs_vgm_fraction <- function(h, family, range, shape = NULL) {
 }
 
 afs_vgm_gamma <- function(h, family, nugget, psill, range, shape = NULL) {
-  as.numeric(nugget) + as.numeric(psill) * afs_vgm_fraction(h, family, range, shape)
+  dm <- dim(h)
+  out <- as.numeric(nugget) + as.numeric(psill) * afs_vgm_fraction(h, family, range, shape)
+  out <- as.numeric(out)
+  out[as.numeric(h) == 0] <- 0  # gamma(0) = 0 by definition, not the nugget
+  if (!is.null(dm)) dim(out) <- dm
+  out
 }
 
 afs_vgm_corr <- function(h, family, range, shape = NULL) {
-  1 - afs_vgm_fraction(h, family, range, shape)
+  dm <- dim(h)
+  out <- as.numeric(1 - afs_vgm_fraction(h, family, range, shape))
+  if (!is.null(dm)) dim(out) <- dm
+  out
 }
 
 afs_vgm_initial <- function(vgm, family) {
@@ -362,8 +394,8 @@ afs_vgm_theta_bounds <- function(bounds, family) {
       lower[[nm]] <- if (!is.finite(lo) || lo <= 0) -Inf else qlogis(min(lo, 2 - 1e-10) / 2)
       upper[[nm]] <- if (!is.finite(hi) || hi >= 2) Inf else qlogis(max(hi, 1e-10) / 2)
     } else {
-      # Native Matérn/Cauchy shape transform is 0.05 + exp(theta).
-      if (is.finite(hi) && hi <= 0.05) afs_abort("AFS_E_VARIOGRAM_INVALID", "Matérn/Cauchy shape upper bounds must exceed 0.05 in the native parameterization.")
+      # Native Matern/Cauchy shape transform is 0.05 + exp(theta).
+      if (is.finite(hi) && hi <= 0.05) afs_abort("AFS_E_VARIOGRAM_INVALID", "Matern/Cauchy shape upper bounds must exceed 0.05 in the native parameterization.")
       lower[[nm]] <- if (!is.finite(lo) || lo <= 0.05) -Inf else log(lo - 0.05)
       upper[[nm]] <- if (!is.finite(hi)) Inf else log(hi - 0.05)
     }
@@ -415,19 +447,26 @@ afs_vgm_loocv <- function(fit) {
   y <- y[ok]
   coords <- vgm$coords[ok, , drop = FALSE]
   n <- length(y)
-  if (n < 5L || n > 1500L) return(NULL)
+  if (n < 5L) return(NULL)
+  if (n > 1500L) {
+    return(list(cv_rmse=NA_real_, cv_mae=NA_real_, bias=NA_real_, std_error=NA_real_,
+                coverage=NA_real_, n=n, mode="not computed: n > 1500 (declared cap)"))
+  }
   p <- fit$parameters
   C <- tryCatch(afs_vgm_covariance(coords, fit$family, p$nugget, p$psill, p$range, p$shape, fit$anisotropy), error = function(e) NULL)
   if (is.null(C)) return(NULL)
   K <- tryCatch(solve(C), error = function(e) NULL)
   if (is.null(K)) return(NULL)
-  # Center residual targets; this diagnostic is intentionally a residual-GP CV, not public kriging.
-  yc <- y - mean(y)
-  d <- diag(K)
-  if (any(!is.finite(d) | d <= 0)) return(NULL)
-  loo_error <- as.numeric((K %*% yc) / d)
+  # Exact ordinary-kriging leave-one-out (unknown constant mean estimated by
+  # GLS), not centering at the arithmetic mean:
+  #   e_i = [K (y - mu_gls)]_i / (K_ii - (K1)_i^2 / (1'K1)), var = 1/denom.
+  K1 <- rowSums(K)
+  denom <- diag(K) - K1^2 / sum(K)
+  if (any(!is.finite(denom) | denom <= 0)) return(NULL)
+  mu <- sum(K %*% y) / sum(K)
+  loo_error <- as.numeric((K %*% (y - mu)) / denom)
   pred <- y - loo_error
-  se <- sqrt(1 / d)
+  se <- sqrt(1 / denom)
   std <- loo_error / se
   coverage <- mean(abs(loo_error) <= stats::qnorm(0.975) * se)
   list(
@@ -437,7 +476,7 @@ afs_vgm_loocv <- function(fit) {
     std_error = stats::sd(std),
     coverage = coverage,
     n = n,
-    mode = "native residual-GP LOOCV"
+    mode = "native ordinary-kriging LOOCV (plug-in parameters, GLS mean)"
   )
 }
 

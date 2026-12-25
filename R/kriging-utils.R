@@ -33,6 +33,17 @@ afs_krige_training <- function(x, model) {
     if (afs_is_model(x)) src <- x$data
     else if (inherits(x, "afs_data")) src <- x
     else afs_abort("AFS_E_ARGUMENT", "`x` must be an `afs_data` or `afs_model` object.")
+    # The variogram retains its training values; kriging a different data
+    # state/model against it would silently predict the old field.
+    src_hash <- if (inherits(src, "afs_data")) attr(src, "afs_hash", exact=TRUE) else NULL
+    v_hash <- if (inherits(v$source_data, "afs_data")) attr(v$source_data, "afs_hash", exact=TRUE) else NULL
+    if (!is.null(src_hash) && !is.null(v_hash) && !identical(src_hash, v_hash)) {
+      afs_abort("AFS_E_DESIGN_INCONSISTENT", "The supplied data/model do not match the data the variogram was fitted on (data_hash differs); refit the variogram for this data state.")
+    }
+    if (afs_is_model(x) && !is.null(v$source_model) &&
+        !identical(x$model_hash, v$source_model$model_hash)) {
+      afs_abort("AFS_E_DESIGN_INCONSISTENT", "The supplied model is not the model whose residuals the variogram was fitted on; refit the variogram from this model.")
+    }
   }
   list(
     values = as.numeric(v$values),
@@ -120,6 +131,17 @@ afs_krige_newdata <- function(newdata, train) {
 
 afs_point_in_polygon <- function(x, y, poly) {
   if (nrow(poly) < 3L) return(rep(FALSE, length(x)))
+  # Boundary points (hull corners/edges) are inside the observed support.
+  on_boundary <- rep(FALSE, length(x))
+  np <- nrow(poly)
+  scale <- max(1, max(abs(poly)))
+  for (i in seq_len(np)) {
+    j <- if (i == np) 1L else i + 1L
+    ax <- poly[i,1]; ay <- poly[i,2]; bx <- poly[j,1]; by <- poly[j,2]
+    cross <- (x-ax)*(by-ay) - (y-ay)*(bx-ax)
+    dot <- (x-ax)*(x-bx) + (y-ay)*(y-by)
+    on_boundary <- on_boundary | (abs(cross) <= 1e-10 * scale^2 & dot <= 1e-10 * scale^2)
+  }
   px <- poly[,1]; py <- poly[,2]
   j <- length(px)
   inside <- rep(FALSE, length(x))
@@ -129,7 +151,7 @@ afs_point_in_polygon <- function(x, y, poly) {
     inside <- xor(inside, hit)
     j <- i
   }
-  inside
+  inside | on_boundary
 }
 
 afs_krige_hull_inside <- function(train_coords, new_coords) {
@@ -197,7 +219,11 @@ afs_krige_design_matrices <- function(type, trend, train_data, newdata) {
 
 afs_krige_native_one <- function(z, obs_coords, new_coord, model, type, X, x0, beta = NULL,
                                  nmax = Inf, maxdist = Inf, target = "spatial_process") {
-  d0 <- sqrt((obs_coords$.afs_x - new_coord$.afs_x)^2 + (obs_coords$.afs_y - new_coord$.afs_y)^2)
+  # Neighborhood selection in the anisotropy-transformed metric, matching
+  # the covariance distance (not raw Euclidean).
+  oc_t <- afs_vgm_transform_coords(obs_coords, model$anisotropy)
+  nc_t <- afs_vgm_transform_coords(new_coord, model$anisotropy)
+  d0 <- sqrt((oc_t[,1] - nc_t[1,1])^2 + (oc_t[,2] - nc_t[1,2])^2)
   keep <- is.finite(d0) & d0 <= maxdist
   idx <- which(keep)
   if (is.finite(nmax) && length(idx) > nmax) idx <- idx[order(d0[idx])[seq_len(as.integer(nmax))]]
@@ -269,13 +295,24 @@ afs_gstat_formula <- function(type, trend) {
   stats::as.formula(paste0(".afs_z ~ ", rhs))
 }
 
-afs_krige_gstat <- function(train, model, newdata, type, trend, beta, nmax, maxdist) {
+afs_krige_gstat <- function(train, model, newdata, type, trend, beta, nmax, maxdist, target = "spatial_process") {
   if (!requireNamespace("gstat", quietly = TRUE)) afs_abort("AFS_E_BACKEND_MISSING", "Backend `gstat` is not installed.")
   td <- afs_krige_training_data(train)
-  td$.afs_x <- train$coords$.afs_x; td$.afs_y <- train$coords$.afs_y; td$.afs_z <- train$values
+  # Anisotropy: rotate/scale coordinates into the package convention before
+  # calling gstat with an isotropic model. Passing an untransformed model
+  # would silently drop anisotropy (gstat's anis angle convention also
+  # differs from the package angle-from-x-axis convention).
+  tr_xy <- afs_vgm_transform_coords(train$coords, model$anisotropy)
+  nd <- as.data.frame(newdata)
+  nd_xy <- afs_vgm_transform_coords(nd, model$anisotropy)
+  td$.afs_x <- tr_xy[,1]; td$.afs_y <- tr_xy[,2]; td$.afs_z <- train$values
+  nd$.afs_x <- nd_xy[,1]; nd$.afs_y <- nd_xy[,2]
+  if (identical(target, "spatial_process") && is.finite(model$parameters$nugget %||% NA_real_) && model$parameters$nugget > 0) {
+    afs_warn("AFS_W_KRIGING_VARIANCE_TARGET", "gstat prediction variance includes nugget-scale variation and is not the filtered latent-process variance; use backend='native' for the spatial_process target variance.")
+  }
   fm <- afs_gstat_formula(type, trend)
   gm <- afs_gstat_variogram_model(model)
-  args <- list(formula = fm, locations = ~ .afs_x + .afs_y, data = td, newdata = newdata, model = gm,
+  args <- list(formula = fm, locations = ~ .afs_x + .afs_y, data = td, newdata = nd, model = gm,
                nmax = nmax, maxdist = maxdist, debug.level = 0)
   if (type == "simple") {
     if (is.null(beta)) afs_abort("AFS_E_ARGUMENT", "Simple kriging requires known `beta`.")

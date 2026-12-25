@@ -19,9 +19,22 @@ afs_anisotropy(x, method = c("directional", "likelihood", "cv"),
 \description{Estimates or compares geometric anisotropy without assuming that anisotropy must be present. Isotropy is always retained as a candidate.}
 \examples{
 data(afs_wheat_grid)
-d <- afs_data(afs_wheat_grid, "yield", "plot_id", row="row", col="col", block="block", genotype="genotype")
-m <- afs_fit_classical(yield ~ block + genotype, d)
-dv <- afs_variogram_directional(m, alpha = c(0,45,90,135))
+d <- afs_data(afs_wheat_grid, "yield", "plot_id", row = "row", col = "col",
+              block = "block", genotype = "genotype")
+des <- afs_design(d, "rcbd", block = "block", genotype = "genotype",
+                  fixed = "genotype", random = "block")
+desf <- afs_design(d, "rcbd", block = "block", genotype = "genotype",
+                   fixed = c("block", "genotype"))
+m <- afs_fit_classical(yield ~ factor(block) + factor(genotype), d, desf)
+dv <- afs_variogram_directional(m, alpha = c(0, 45, 90, 135))
 afs_anisotropy(dv)
-\dontrun{afs_anisotropy(afs_variogram(m), method = "likelihood", angles = seq(0,150,30), ratios = c(1,1.5,2))}
+## Likelihood route over an angle/ratio grid is heavy (~40 s even for a
+## 2x2 grid on this data): declared opt-in, otherwise this SKIP is printed.
+if (identical(Sys.getenv("AGRIFIELDSPATIAL_RUN_HEAVY_EXAMPLES"), "true")) {
+  afs_anisotropy(afs_variogram(m, n_lags = 8), method = "likelihood",
+                 angles = c(0, 90), ratios = c(1, 2))
+} else {
+  cat("SKIP (declared): likelihood anisotropy grid not run; set",
+      "AGRIFIELDSPATIAL_RUN_HEAVY_EXAMPLES=true to run it.\n")
+}
 }

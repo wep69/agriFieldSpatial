@@ -45,7 +45,18 @@ afs_workflow <- function(data, response, design = NULL, field = NULL, genotype =
     attr(x,"afs_field")<-field
   }
   if(is.null(design)) {
-    roles<-attr(x,"afs_roles",exact=TRUE); fixed<-if(genotype_role=="fixed"&& !is.null(roles$genotype))"genotype" else if(!is.null(roles$treatment))"treatment" else NULL; random<-character(); if(!is.null(roles$block))random<-c(random,"block"); if(genotype_role=="random"&&!is.null(roles$genotype))random<-c(random,"genotype")
+    roles<-attr(x,"afs_roles",exact=TRUE)
+    # Fixed genotype/treatment: block is a fixed design factor too, so the
+    # baseline is the classical design model and the native geostatistical
+    # candidate (fixed mean + correlated residuals) remains admissible.
+    # Declaring block random by default would force a mixed baseline and
+    # silently skip the spatial candidate.
+    fixed<-character()
+    if(genotype_role=="fixed"&& !is.null(roles$genotype))fixed<-c(fixed,"genotype") else if(!is.null(roles$treatment))fixed<-c(fixed,"treatment")
+    random<-character()
+    if(genotype_role=="random"){ if(!is.null(roles$block))random<-c(random,"block"); if(!is.null(roles$genotype))random<-c(random,"genotype") }
+    else if(!is.null(roles$block)) fixed<-c(fixed,"block")
+    if(!length(fixed)) fixed<-NULL
     design<-afs_design(x,type="auto",block=roles$block,treatment=roles$treatment,genotype=roles$genotype,check=roles$check,fixed=fixed,random=random,strict=strict)
   } else if(!afs_is_s7(design,AfsDesign)) afs_abort("AFS_E_DESIGN_UNDEFINED","`design` must be NULL or an `AfsDesign`.")
   val<-afs_validate(x,design,level="full",strict=strict); routing[[length(routing)+1L]]<-tibble::tibble(step="validate",decision=if(any(val$results$status=="FAIL"))"fail" else "continue",reason="design and geometry audit")
@@ -57,7 +68,7 @@ afs_workflow <- function(data, response, design = NULL, field = NULL, genotype =
   base<-tryCatch(afs_fit_baseline(x,design,genotype=genotype_role,engine=baseline_engine),error=function(e)e)
   if(inherits(base,"error")) afs_abort("AFS_E_BACKEND_CAPABILITY",paste0("Integrated workflow could not fit the design-aware baseline: ",conditionMessage(base)))
   routing[[length(routing)+1L]]<-tibble::tibble(step="baseline",decision=base$engine,reason="design-aware baseline fitted before spatial diagnosis")
-  diagnostic<-NULL; vgm<-NULL; vgm_fit<-NULL; models<-list(baseline=base); comp<-NULL; selected<-"baseline"
+  diagnostic<-NULL; vgm<-NULL; vgm_fit<-NULL; models<-list(baseline_model=base); comp<-NULL; selected<-"baseline"
   if(spatial!="none") {
     diagnostic<-tryCatch(afs_spatial_signal(base,permutations=as.integer(dots$permutations%||%199L),seed=seed),error=function(e)e)
     if(inherits(diagnostic,"error")) {failures$diagnostic<-conditionMessage(diagnostic); if(strict) afs_abort("AFS_E_BACKEND_CAPABILITY",failures$diagnostic)}
@@ -75,7 +86,9 @@ afs_workflow <- function(data, response, design = NULL, field = NULL, genotype =
       # policy is compatible with a fixed-mean correlated residual model.
       pol<-afs_prop(design,"fixed_random_policy")%||%list(); rnd<-pol$random_columns%||%character()
       if(!length(rnd)) {
-        gm<-tryCatch(afs_fit_geostat(base$formula,x,design=design,covariance=dots$covariance%||%"exponential",method="reml",engine="native"),error=function(e)e)
+        # Match the baseline likelihood type so AICc/BIC are comparable:
+        # classical (ML) baseline -> ML geostat; REML mixed baseline -> REML.
+        gm<-tryCatch(afs_fit_geostat(base$formula,x,design=design,covariance=dots$covariance%||%"exponential",method=if(isTRUE(base$REML))"reml" else "ml",engine="native"),error=function(e)e)
         if(!inherits(gm,"error")) models$geostat<-gm else failures$geostat<-conditionMessage(gm)
       }
       if(spatial=="full") {
@@ -85,12 +98,16 @@ afs_workflow <- function(data, response, design = NULL, field = NULL, genotype =
       }
     }
     if(compare&&length(models)>=2L) {
-      comp<-tryCatch(do.call(afs_compare,c(models,list(baseline="baseline",mode="scientific",criteria=c("aicc","bic","residual_variance")))),error=function(e)e)
-      if(!inherits(comp,"error"))selected<-comp$selected else failures$comparison<-conditionMessage(comp)
+      comp<-tryCatch(do.call(afs_compare,c(models,list(baseline="baseline_model",mode="scientific",criteria=c("aicc","bic","residual_variance","residual_spatial","sed")))),error=function(e)e)
+      if(!inherits(comp,"error"))selected<-sub("^baseline_model$","baseline",comp$selected) else failures$comparison<-conditionMessage(comp)
     }
   }
   unc<-NULL
-  target_model<-models[[if(length(selected))selected[[1L]] else "baseline"]] %||% base
+  if (uncertainty != "none" && length(selected) > 1L) {
+    routing[[length(routing)+1L]]<-tibble::tibble(step="uncertainty_target",decision=selected[[1L]],reason=paste0("multiple candidates remain equivalent (",paste(selected,collapse=", "),"); uncertainty is computed for the first listed candidate only and must not be read as model-averaged"))
+    afs_warn("AFS_W_MODEL_EQUIVALENCE", paste0("Uncertainty target is `",selected[[1L]],"` among equivalent candidates ",paste(selected,collapse=", "),"; it is not model-averaged."))
+  }
+  target_key<-if(length(selected)&&selected[[1L]]!="baseline")selected[[1L]] else "baseline_model"; target_model<-models[[target_key]] %||% base
   if(uncertainty=="bootstrap") {
     B<-as.integer(dots$B%||%199L); unc<-tryCatch(afs_bootstrap(target_model,method=dots$bootstrap_method%||%"parametric",B=B,seed=seed,refit=isTRUE(dots$bootstrap_refit%||%FALSE)),error=function(e)e); if(inherits(unc,"error")){failures$uncertainty<-conditionMessage(unc);if(strict)afs_abort("AFS_E_BACKEND_CAPABILITY",failures$uncertainty)}
   } else if(uncertainty=="bayes") {

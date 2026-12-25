@@ -2,8 +2,12 @@
 #'
 #' Cross-validation is evaluated on held-out locations and never uses empirical
 #' variogram SSE as a predictive score. The covariance parameters are held fixed
-#' in the 0.4.0 reference implementation, matching the common interpretation of
-#' `gstat::krige.cv()`; fold assignments are always retained.
+#' (plug-in), matching the common interpretation of `gstat::krige.cv()`, and
+#' baseline residuals were computed with all observations, so CV scores are
+#' optimistic with respect to mean-model refitting; both limitations are
+#' recorded in the output (`model_refit=FALSE`, `residual_leakage=TRUE`).
+#' `std_error` is the standard deviation of standardized errors z (target 1);
+#' `bias_z` is their mean. Fold assignments are always retained.
 #'
 #' @param x Canonical data or baseline model associated with `model`.
 #' @param model Fitted kriging-admissible variogram.
@@ -26,7 +30,7 @@
 #' @export
 afs_krige_cv <- function(x, model, folds = c("loo", "kfold", "spatial_block"),
                          k = 5, block = NULL, seed = NULL,
-                         metrics = c("rmse", "mae", "bias", "mspe", "coverage", "std_error"),
+                         metrics = c("rmse", "mae", "bias", "mspe", "coverage", "std_error", "bias_z"),
                          backend = "auto", ...) {
   folds <- afs_match(folds, c("loo","kfold","spatial_block"), "folds")
   train <- afs_krige_training(x, model)
@@ -58,7 +62,7 @@ afs_krige_cv <- function(x, model, folds = c("loo", "kfold", "spatial_block"),
     td <- afs_krige_training_data(train)
     sub_train$source_data <- td[tr,,drop=FALSE]
     nd <- as.data.frame(train$coords[te,,drop=FALSE])
-    if (selected == "gstat") pp <- afs_krige_gstat(sub_train, model, nd, "ordinary", NULL, NULL, Inf, Inf)
+    if (selected == "gstat") pp <- afs_krige_gstat(sub_train, model, nd, "ordinary", NULL, NULL, Inf, Inf, "residual")
     else pp <- afs_krige_native(sub_train, model, nd, "ordinary", NULL, NULL, Inf, Inf, "residual")
     pred[te] <- pp$prediction; vv[te] <- pp$variance; used[te] <- pp$n_used
   }
@@ -67,7 +71,7 @@ afs_krige_cv <- function(x, model, folds = c("loo", "kfold", "spatial_block"),
   z <- err / se
   metric_values <- c(
     rmse=sqrt(mean(err^2, na.rm=TRUE)), mae=mean(abs(err),na.rm=TRUE), bias=mean(err,na.rm=TRUE),
-    mspe=mean(err^2,na.rm=TRUE), coverage=mean(abs(err) <= 1.96*se,na.rm=TRUE), std_error=mean(z,na.rm=TRUE)
+    mspe=mean(err^2,na.rm=TRUE), coverage=mean(abs(err) <= 1.96*se,na.rm=TRUE), std_error=stats::sd(z,na.rm=TRUE), bias_z=mean(z,na.rm=TRUE)
   )
   metrics <- unique(metrics)
   bad <- setdiff(metrics, names(metric_values)); if (length(bad)) afs_abort("AFS_E_ARGUMENT", paste0("Unknown metric(s): ", paste(bad,collapse=", "), "."))
@@ -75,7 +79,8 @@ afs_krige_cv <- function(x, model, folds = c("loo", "kfold", "spatial_block"),
                         std_error=se, residual=err, zscore=z, fold=fold_id, n_used=used)
   out <- structure(list(predictions=tab, metrics=tibble::tibble(metric=metrics, value=unname(metric_values[metrics])),
                         folds=folds, k=length(unique(fold_id)), seed=seed, backend=selected, model=model,
-                        model_refit=FALSE,
+                        model_refit=FALSE, residual_leakage=TRUE,
+                        limitations="covariance parameters plug-in; baseline residuals computed with held-out observations included (mean model not refit per fold)",
                         routing_log=tibble::tibble(step="kriging_cv", strategy=folds, requested_backend=backend, selected_backend=selected, k=length(unique(fold_id)), seed=if(is.null(seed)) NA_integer_ else as.integer(seed)),
                         object_hash=afs_hash(list(model=model$object_hash, folds=fold_id, pred=pred))),
                    class="afs_kriging_cv")

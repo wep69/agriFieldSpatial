@@ -1,4 +1,4 @@
-test_that("1.0.0 freezes the complete public API", {
+test_that("1.0.0 analytical API is frozen; Fase 2/3 add only declared exports", {
   expected_functions <- c(
     "afs_anisotropy",
     "afs_ar1xar1",
@@ -74,12 +74,17 @@ test_that("1.0.0 freezes the complete public API", {
     "afs_variogram_fit",
     "afs_variogram_nested",
     "afs_variogram_rank",
-    "afs_workflow"
+    "afs_workflow",
+    # Fase 2 presentation layer (no new analytical estimator):
+    "afs_palettes", "theme_afs", "tidy", "glance", "autoplot",
+    # Fase 3 uncertainty/calibration layer:
+    "afs_posterior_summary", "afs_posterior_decision",
+    "afs_bayes_prior_sensitivity", "afs_calibration"
   )
   expected_classes <- c("AfsField", "AfsDesign", "AfsSpatialPlan", "AfsVariogramSpec", "AfsModelSpec", "AfsBootstrapSpec", "AfsBayesSpec", "AfsDesignTarget")
   ns <- getNamespaceExports("agriFieldSpatial")
   expect_setequal(ns, c(expected_functions, expected_classes))
-  expect_length(expected_functions, 75L)
+  expect_length(expected_functions, 84L) # 75 analytical + 5 presentation + 4 Fase 3
   expect_length(expected_classes, 8L)
   for (nm in expected_functions) expect_true(is.function(getExportedValue("agriFieldSpatial", nm)), info = nm)
 })

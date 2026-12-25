@@ -1,7 +1,7 @@
 Package: agriFieldSpatial
 Type: Package
 Title: Design-Aware Spatial Workflows for Agricultural Field Experiments
-Version: 1.0.0
+Version: 1.1.0
 Authors@R: c(
     person("Walter", "Esfrain Pereira", role = c("aut", "cre", "cph"),
            email = "walterufpb@yahoo.com.br",
@@ -15,24 +15,28 @@ Description: Provides a design-aware, R-first framework for spatial analysis of
     kriging, row-column and AR1-by-AR1 structures, two-dimensional P-splines,
     geostatistical and Bayesian spatial models, BLUE/BLUP and precision
     estimands, dependence-aware bootstrap, simulation-based operating
-    characteristics, power analysis, and future-design evaluation. Version
-    1.0.0 is the Consolidated Scientific Release: it freezes the 75-function
-    analytical API and eight S7 specification classes, consolidates ten frozen
-    simulated teaching and validation data sets, and provides auditable
-    validation ledgers and release metadata. Automatic installation of optional
+    characteristics, power analysis, and future-design evaluation. The
+    1.0.0 base froze the 75-function analytical API and eight S7 specification
+    classes; version 1.1.0 adds a presentation layer
+    (tidy/glance/autoplot), posterior uncertainty and known-truth calibration,
+    and a complete documentation reference, for 92 exports in total. Ten
+    frozen simulated teaching and validation data sets and auditable
+    validation ledgers are included. Automatic installation of optional
     R or Python backends is never performed; specialized engines remain
     capability-gated and optional.
 License: MIT + file LICENSE
 Encoding: UTF-8
 Roxygen: list(markdown = TRUE)
-RoxygenNote: 7.3.3
 Depends: R (>= 4.3.0)
 Imports:
     S7 (>= 0.2.2),
     cli,
     digest,
     ggplot2,
+    grDevices,
+    grid,
     Matrix,
+    methods,
     rlang,
     stats,
     tibble,
@@ -40,6 +44,7 @@ Imports:
     vctrs
 Suggests:
     boot,
+    coda,
     emmeans,
     desplot,
     DHARMa,
@@ -74,3 +79,4 @@ LazyData: false
 Additional_repositories: https://inla.r-inla-download.org/R/stable
 URL: https://github.com/wep69/agriFieldSpatial, https://wep69.github.io/agriFieldSpatial
 BugReports: https://github.com/wep69/agriFieldSpatial/issues
+Config/roxygen2/version: 8.1.2

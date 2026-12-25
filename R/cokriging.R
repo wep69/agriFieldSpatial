@@ -9,6 +9,15 @@
 #' @param fit_lmc Fit a positive-semidefinite linear model of coregionalization.
 #' @param backend Currently `gstat`.
 #' @param ... Additional arguments for `gstat::fit.lmc()`/prediction.
+#' @details If the fitted linear model of coregionalization is not a legal
+#'   (positive-definite) model -- a common boundary outcome when the cross
+#'   structure is nearly perfectly correlated with the direct structures --
+#'   each structure's 2x2 coefficient matrix is projected to the nearest
+#'   positive-definite matrix (eigenvalues floored at a small relative
+#'   value) with an explicit warning, and the projection is recorded in
+#'   `backend_diagnostics$lmc_projection`. Prediction never proceeds on an
+#'   illegal model silently, and never fails for a boundary-singular LMC
+#'   that a declared projection repairs.
 #' @return An `afs_kriging` object with primary-variable cokriging predictions and retained LMC diagnostics.
 #' @examples
 #' \dontrun{
@@ -46,11 +55,21 @@ afs_cokrige <- function(primary, secondary, coordinates, newdata, models = NULL,
   g <- gstat::gstat(g, id="secondary", formula=secondary~1, locations=~.afs_x+.afs_y, data=dd)
   vg <- gstat::variogram(g)
   if (is.null(models)) {
-    vv <- stats::var(c(p[ok],s[ok]), na.rm=TRUE); rg <- max(stats::dist(dd[c(".afs_x",".afs_y")]))/3
+    vv <- stats::var(p[ok], na.rm=TRUE); if (!is.finite(vv) || vv <= 0) vv <- stats::var(s[ok], na.rm=TRUE)
+    rg <- max(stats::dist(dd[c(".afs_x",".afs_y")]))/3
     models <- gstat::vgm(psill=max(vv*0.8,1e-8), model="Exp", range=max(rg,1e-8), nugget=max(vv*0.2,0))
   }
   gf <- if (fit_lmc) tryCatch(gstat::fit.lmc(vg, g, models, ...), error=function(e) afs_abort("AFS_E_VARIOGRAM_INVALID", paste0("Linear model of coregionalization fitting failed: ",conditionMessage(e)))) else {
     gstat::gstat(g, model=models, fill.all=TRUE)
+  }
+  proj <- afs_cokrige_project_lmc(gf); gf <- proj$gf
+  if (isTRUE(proj$projected)) {
+    afs_warn("AFS_W_VARIOGRAM_UNSTABLE", paste0(
+      "The fitted linear model of coregionalization was not positive definite ",
+      "(boundary-singular coefficient matrix) and was projected to the nearest ",
+      "positive-definite model before prediction; see ",
+      "`backend_diagnostics$lmc_projection` for before/after psills. ",
+      "Treat cokriging variances as boundary-sensitive."))
   }
   pr0 <- tryCatch(stats::predict(gf, nd, debug.level=0), error=function(e) afs_abort("AFS_E_BACKEND_CAPABILITY", paste0("gstat cokriging failed: ",conditionMessage(e))))
   prd <- as.data.frame(pr0)
@@ -61,6 +80,46 @@ afs_cokrige <- function(primary, secondary, coordinates, newdata, models = NULL,
   dummy_model <- structure(list(object_hash=afs_hash(list(vg=vg,models=models))), class="afs_vgm_fit")
   routing <- tibble::tibble(step="cokriging", requested_backend="gstat", selected_backend="gstat", lmc=fit_lmc, n_predictions=nrow(nd))
   ans <- afs_kriging_bundle(nd,preds,dummy_train,dummy_model,"cokriging","spatial_process","gstat",routing,
-                            backend_diagnostics=list(sample_variogram=vg,lmc=gf),support="point")
+                            backend_diagnostics=list(sample_variogram=vg,lmc=gf,lmc_projected=isTRUE(proj$projected),lmc_projection=proj$details),support="point")
   ans$cross_variogram <- vg; ans$lmc <- gf; ans
+}
+# Project each LMC structure's 2x2 coefficient matrix to positive definite.
+# gstat::fit.lmc() routinely returns boundary-singular matrices (cross
+# psill at the Cauchy-Schwarz limit) for which predict() refuses with
+# "variograms do not satisfy a legal model".  Eigenvalue flooring at a
+# small relative level is the nearest-PSD repair; it is declared, never
+# silent, and the original psills are retained in the diagnostics.
+afs_cokrige_project_lmc <- function(gf) {
+  models <- gf$model
+  if (is.null(models) || !all(c("primary", "secondary", "primary.secondary") %in% names(models))) {
+    return(list(gf = gf, projected = FALSE, details = NULL))
+  }
+  details <- list(); projected <- FALSE
+  for (i in seq_len(nrow(models$primary))) {
+    M <- matrix(c(models$primary$psill[i], models$primary.secondary$psill[i],
+                  models$primary.secondary$psill[i], models$secondary$psill[i]),
+                nrow = 2L)
+    ee <- eigen((M + t(M)) / 2, symmetric = TRUE)
+    floor_val <- max(1e-10, 1e-6 * max(ee$values))
+    if (min(ee$values) < floor_val) {
+      vals <- pmax(ee$values, floor_val)
+      Mp <- ee$vectors %*% diag(vals) %*% t(ee$vectors)
+      Mp <- (Mp + t(Mp)) / 2
+      details[[length(details) + 1L]] <- data.frame(
+        structure = i, model = as.character(models$primary$model[i]),
+        psill_primary_before = M[1L, 1L], psill_cross_before = M[1L, 2L],
+        psill_secondary_before = M[2L, 2L],
+        psill_primary_after = Mp[1L, 1L], psill_cross_after = Mp[1L, 2L],
+        psill_secondary_after = Mp[2L, 2L],
+        min_eigenvalue_before = min(ee$values), eigenvalue_floor = floor_val,
+        stringsAsFactors = FALSE)
+      models$primary$psill[i] <- Mp[1L, 1L]
+      models$primary.secondary$psill[i] <- Mp[1L, 2L]
+      models$secondary$psill[i] <- Mp[2L, 2L]
+      projected <- TRUE
+    }
+  }
+  if (projected) gf$model <- models
+  list(gf = gf, projected = projected,
+       details = if (length(details)) do.call(rbind, details) else NULL)
 }

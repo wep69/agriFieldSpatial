@@ -61,6 +61,23 @@ afs_fit_spats <- function(response, genotype, data, design = NULL,
       if (length(ov)) afs_abort("AFS_E_DESIGN_INCONSISTENT", paste0("SpATS fixed and random formulas overlap for: ", paste(ov,collapse=", "), "."))
     }
   }
+  # SpATS requires every `random` variable to be a factor, and design
+  # fixed/random terms are grouping factors by declaration: canonical data
+  # may store them numeric (e.g. block = 1..6), which SpATS rejects with
+  # "All variables indicated in argument 'random' should be factors".
+  # Convert declared grouping columns (and any random-formula variable) to
+  # factor in the fitting copy; genuine numeric fixed covariates supplied
+  # only through `fixed` are left numeric.
+  factor_cols <- character()
+  if (!is.null(design)) {
+    pol2 <- afs_prop(design,"fixed_random_policy") %||% list()
+    factor_cols <- c(factor_cols, pol2$fixed_columns %||% character(),
+                     pol2$random_columns %||% character())
+  }
+  if (!is.null(random)) factor_cols <- c(factor_cols, all.vars(random))
+  for (fc in intersect(unique(factor_cols), names(dd))) {
+    if (!is.factor(dd[[fc]])) dd[[fc]] <- factor(dd[[fc]])
+  }
   spatial_formula <- if (spatial=="SAP") {
     stats::as.formula(paste0("~ SAP(",col,", ",row,", nseg=c(",paste(nseg,collapse=","),"), degree=c(",paste(degree,collapse=","),"), pord=2, nest.div=c(",paste(nest.div,collapse=","),"))"), env=asNamespace("SpATS"))
   } else {

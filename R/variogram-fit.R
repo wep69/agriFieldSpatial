@@ -35,44 +35,75 @@ afs_vgm_native_fit <- function(vgm, family, method, start = NULL, bounds = NULL,
   if (nrow(emp) < 3L) afs_abort("AFS_E_VARIOGRAM_PAIRS", "At least three informative lag bins are required for fitting.")
   family <- afs_vgm_family_row(family)$family[[1L]]
   init <- afs_vgm_merge_start(afs_vgm_initial(view, family), start)
-  theta0 <- afs_vgm_pack_start(init, family)
   bnd <- afs_vgm_theta_bounds(bounds, family)
-  # Keep starts inside any explicit finite box without changing the natural-scale contract.
-  theta0 <- pmax(theta0, bnd$lower)
-  theta0 <- pmin(theta0, bnd$upper)
+  # Default finite box even without user bounds: an unbounded log-parameter
+  # BFGS can explode to psill/range orders of magnitude beyond the field.
+  # Bounds are generous but tied to the observed scale/extent, and hitting
+  # them is flagged as a boundary/identifiability diagnostic.
+  sill_scale <- max(emp$gamma, stats::var(view$values, na.rm=TRUE), na.rm=TRUE)
+  if (!is.finite(sill_scale) || sill_scale <= 0) sill_scale <- 1
+  dmat <- as.matrix(stats::dist(view$coords))
+  extent <- max(dmat[is.finite(dmat)], na.rm=TRUE)
+  pos_d <- dmat[upper.tri(dmat) & dmat > 0]
+  min_d <- if (length(pos_d)) min(pos_d) else extent / 100
+  default_lower <- c(nugget=log(1e-10 * sill_scale), psill=log(1e-10 * sill_scale), range=log(min_d / 20))
+  default_upper <- c(nugget=log(20 * sill_scale), psill=log(20 * sill_scale), range=log(3 * extent))
+  for (nm in names(default_lower)) {
+    if (!is.finite(bnd$lower[[nm]])) bnd$lower[[nm]] <- default_lower[[nm]]
+    if (!is.finite(bnd$upper[[nm]])) bnd$upper[[nm]] <- default_upper[[nm]]
+  }
+  if (length(bnd$lower) > 3L && !is.finite(bnd$upper[[4L]])) bnd$upper[[4L]] <- log(10)
+  if (length(bnd$lower) > 3L && !is.finite(bnd$lower[[4L]])) bnd$lower[[4L]] <- log(1e-4)
 
   if (method %in% c("wls", "ols")) {
     obj <- function(theta) {
-      p <- afs_vgm_unpack_theta(theta, family)
-      pred <- afs_vgm_gamma(emp$distance, family, p$nugget, p$psill, p$range, p$shape)
+      pp <- afs_vgm_unpack_theta(theta, family)
+      pred <- afs_vgm_gamma(emp$distance, family, pp$nugget, pp$psill, pp$range, pp$shape)
       e <- emp$gamma - pred
-      w <- if (method == "ols") rep(1, nrow(emp)) else emp$np / pmax(emp$gamma^2, sqrt(.Machine$double.eps))
-      if (any(!is.finite(pred)) || any(!is.finite(w))) return(1e100)
-      sum(w * e^2)
+      if (any(!is.finite(pred))) return(1e100)
+      if (method == "ols") return(sum(e^2))
+      # Cressie WLS weights use the MODEL semivariance, iterated with theta:
+      # sum np * (gamma_emp - gamma_model)^2 / gamma_model^2.
+      floor_g <- 0.01 * sill_scale
+      sum(emp$np * e^2 / pmax(pred, floor_g)^2)
     }
   } else {
     obj <- function(theta) afs_vgm_gaussian_nll(theta, vgm, family, method = method, anisotropy = anisotropy)
   }
-  fit <- tryCatch(
-    if (isTRUE(bnd$supplied)) {
-      stats::optim(theta0, obj, method = "L-BFGS-B", lower = bnd$lower, upper = bnd$upper, control = control)
-    } else {
-      stats::optim(theta0, obj, method = "BFGS", control = control)
-    },
-    error = function(e) e
-  )
-  if (inherits(fit, "error")) stop(fit)
+  # Multi-start over range/nugget scales; keep the best converged objective.
+  starts <- list(init)
+  for (rmult in c(0.25, 4)) {
+    alt <- init; alt$range <- init$range * rmult; starts[[length(starts)+1L]] <- alt
+  }
+  alt <- init; alt$nugget <- max(init$nugget * 0.1, 1e-8); alt$psill <- init$psill + init$nugget * 0.9
+  starts[[length(starts)+1L]] <- alt
+  fits <- lapply(starts, function(st) {
+    theta0 <- afs_vgm_pack_start(st, family)
+    theta0 <- pmin(pmax(theta0, bnd$lower + 1e-8), bnd$upper - 1e-8)
+    tryCatch(stats::optim(theta0, obj, method = "L-BFGS-B", lower = bnd$lower, upper = bnd$upper, control = control),
+             error = function(e) e)
+  })
+  fits <- Filter(function(z) !inherits(z, "error") && is.finite(z$value), fits)
+  if (!length(fits)) afs_abort("AFS_E_VARIOGRAM_INVALID", "All variogram optimizer starts failed.")
+  fit <- fits[[which.min(vapply(fits, function(z) z$value, numeric(1)))]]
   p <- afs_vgm_unpack_theta(fit$par, family)
-  finite_lower <- is.finite(bnd$lower)
-  finite_upper <- is.finite(bnd$upper)
-  boundary <- any(finite_lower & abs(fit$par - bnd$lower) <= 1e-6 * (1 + abs(bnd$lower))) ||
-    any(finite_upper & abs(fit$par - bnd$upper) <= 1e-6 * (1 + abs(bnd$upper)))
+  at_bound <- function(par, lim) is.finite(lim) & abs(par - lim) <= 1e-5 * (1 + abs(lim))
+  boundary_names <- names(bnd$lower)[at_bound(fit$par, bnd$lower) | at_bound(fit$par, bnd$upper)]
+  boundary <- length(boundary_names) > 0L
+  # Weak identification: negligible structured fraction or range beyond extent.
+  structured_fraction <- p$psill / max(p$nugget + p$psill, .Machine$double.eps)
+  weak <- structured_fraction < 0.01 || p$range > extent
+  boundary_reasons <- c(
+    if (boundary) paste0("parameter(s) at fitting bound: ", paste(boundary_names, collapse=", ")),
+    if (structured_fraction < 0.01) "structured fraction psill/(nugget+psill) < 0.01: range/shape weakly identified",
+    if (p$range > extent) "fitted range exceeds the observed field extent: sill/range weakly identified"
+  )
   pred <- afs_vgm_gamma(emp$distance, family, p$nugget, p$psill, p$range, p$shape)
   resid <- emp$gamma - pred
-  w <- emp$np / pmax(emp$gamma^2, sqrt(.Machine$double.eps))
+  w <- emp$np / pmax(pred, 0.01 * sill_scale)^2
   sse <- sum(resid^2)
   wsse <- sum(w * resid^2)
-  k <- length(fit$par)
+  k <- length(fit$par) + as.integer(method == "ml")  # + profiled mean (ML only; REML likelihood already integrates it out)
   n <- length(vgm$values)
   ll <- if (method %in% c("ml", "reml")) -as.numeric(fit$value) else NA_real_
   aic <- if (is.finite(ll)) -2 * ll + 2 * k else NA_real_
@@ -86,7 +117,9 @@ afs_vgm_native_fit <- function(vgm, family, method, start = NULL, bounds = NULL,
     fitted_empirical = tibble::tibble(distance = emp$distance, observed = emp$gamma, fitted = pred, residual = resid, np = emp$np),
     backend_object = fit,
     backend_diagnostics = list(message = fit$message, counts = fit$counts, transformed_bounds = bnd$supplied,
-                               boundary = boundary, transformed_lower = bnd$lower, transformed_upper = bnd$upper)
+                               boundary = boundary || weak, boundary_reasons = boundary_reasons,
+                               n_starts = length(fits),
+                               transformed_lower = bnd$lower, transformed_upper = bnd$upper)
   )
 }
 
@@ -133,7 +166,7 @@ afs_vgm_gstat_fit <- function(vgm, spec, method, start = NULL, anisotropy = NULL
   pred <- tryCatch(gstat::variogramLine(fm, dist_vector = view$empirical$distance)$gamma, error = function(e) rep(NA_real_, nrow(view$empirical)))
   e <- view$empirical$gamma - pred
   sse <- sum(e^2, na.rm = TRUE)
-  w <- view$empirical$np / pmax(view$empirical$gamma^2, sqrt(.Machine$double.eps))
+  w <- view$empirical$np / pmax(pred, 0.01 * max(view$empirical$gamma, na.rm=TRUE), na.rm=TRUE)^2
   wsse <- sum(w * e^2, na.rm = TRUE)
   list(
     convergence = if (isTRUE(attr(fm, "singular"))) 1L else 0L,
@@ -170,14 +203,14 @@ afs_vgm_geoR_fit <- function(vgm, family, method, start = NULL, anisotropy = NUL
   nug <- as.numeric(fm$nugget)
   shape <- if (!is.null(fm$kappa)) as.numeric(fm$kappa) else NA_real_
   ll <- as.numeric(fm$loglik)
-  k <- 3L + as.integer(is.finite(shape))
+  k <- 3L + as.integer(family %in% c("matern", "stable", "cauchy", "generalized_cauchy")) + as.integer(method == "ml")  # + profiled mean (ML only)
   n <- length(vgm$values)
   aic <- -2 * ll + 2 * k
   aicc <- if (n > k + 1) aic + (2 * k * (k + 1)) / (n - k - 1) else NA_real_
   bic <- -2 * ll + log(n) * k
   pred <- afs_vgm_gamma(vgm$empirical$distance, family, nug, cp[[1L]], cp[[2L]], shape)
   e <- vgm$empirical$gamma - pred
-  w <- vgm$empirical$np / pmax(vgm$empirical$gamma^2, sqrt(.Machine$double.eps))
+  w <- vgm$empirical$np / pmax(pred, 0.01 * max(vgm$empirical$gamma, na.rm=TRUE))^2
   list(
     convergence = 0L,
     parameters = list(nugget = nug, psill = cp[[1L]], range = cp[[2L]], shape = shape),
@@ -230,13 +263,13 @@ afs_vgm_fit_one <- function(vgm, spec, method, start, bounds, anisotropy, backen
       routing_log = tibble::tibble(step = "variogram_fit", family = family, method = method, requested_backend = backend, selected_backend = selected, status = if (ok) "ok" else "unstable"),
       backend_diagnostics = result$backend_diagnostics,
       backend_object = result$backend_object,
-      warnings = c(if (!ok) "optimizer/backend reported non-zero convergence or a singular fit", if (isTRUE(result$backend_diagnostics$boundary)) "one or more parameters reached an explicit fitting bound"),
+      warnings = c(if (!ok) "optimizer/backend reported non-zero convergence or a singular fit", if (isTRUE(result$backend_diagnostics$boundary)) paste0("boundary/weak identification: ", paste(result$backend_diagnostics$boundary_reasons %||% "parameter at bound", collapse="; "))),
       object_hash = afs_hash(list(family = family, method = method, backend = selected, parameters = result$parameters, variogram = vgm$object_hash))
     ), class = "afs_vgm_fit"
   )
   out$cv <- afs_vgm_loocv(out)
   if (!ok) afs_warn("AFS_W_VARIOGRAM_UNSTABLE", paste0("Variogram family `", family, "` returned a non-zero/singular convergence status."))
-  if (isTRUE(result$backend_diagnostics$boundary)) afs_warn("AFS_W_VARIOGRAM_UNSTABLE", paste0("Variogram family `", family, "` reached one or more explicit parameter bounds; inspect identifiability and sensitivity."))
+  if (isTRUE(result$backend_diagnostics$boundary)) afs_warn("AFS_W_VARIOGRAM_UNSTABLE", paste0("Variogram family `", family, "` boundary/weak identification: ", paste(result$backend_diagnostics$boundary_reasons %||% "parameter at bound", collapse="; "), ". Inspect identifiability and sensitivity."))
   out
 }
 

@@ -10,7 +10,18 @@ afs_bayes_spde(formula, data, design = NULL, coordinates = c("x", "y"), family =
 \value{S3 \code{afs_bayes} retaining the INLA result, posterior summaries, priors, mesh and diagnostics.}
 \description{Adds an explicit-prior Bayesian contract around the validated INLA/SPDE field-trial route.}
 \examples{
-\dontrun{afs_bayes_spde(yield ~ genotype + factor(block), wheat_xy, d, prior_range=c(20,.05), prior_sigma=c(5,.05))}
-\dontrun{afs_bayes_spde(severity ~ treatment, soy_xy, d2, family="binomial", prior_range=c(12,.10), prior_sigma=c(1,.05))}
-\dontrun{afs_bayes_spde(yield ~ treatment, maize_xy, dm, prior_range=c(30,.05), prior_sigma=c(4,.05))}
+data(afs_matern_truth)
+xy <- afs_data(afs_matern_truth, "yield", "plot_id", x = "x", y = "y",
+               genotype = "genotype")
+des_xy <- afs_design(xy, "custom", genotype = "genotype", fixed = "genotype")
+## INLA SPDE fit: heavy optional backend, declared opt-in only.
+if (identical(Sys.getenv("AGRIFIELDSPATIAL_RUN_HEAVY_EXAMPLES"), "true") && requireNamespace("INLA", quietly = TRUE)) {
+  b <- afs_bayes_spde(yield ~ genotype, xy, des_xy,
+                      coordinates = c("x", "y"),
+                      prior_range = c(20, .05), prior_sigma = c(5, .05))
+  afs_posterior_summary(b, threshold = 0)
+} else {
+  cat("SKIP (declared): INLA SPDE fit not run; set",
+      "AGRIFIELDSPATIAL_RUN_HEAVY_EXAMPLES=true with INLA installed.\n")
+}
 }

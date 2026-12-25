@@ -29,12 +29,27 @@ afs_ar1xar1_diagnose(model, profile = NULL,
 \item{checks}{Diagnostics to calculate.}
 }
 \value{A fitted \code{afs_model}, an \code{afs_ar1xar1_profile}, or an \code{afs_ar1xar1_diagnostic}.}
-\description{Fits separable lattice correlation while retaining declared design variance components, and provides explicit boundary/profile/conditioning diagnostics.}
+\description{Fits separable lattice correlation while retaining declared design variance components, and provides explicit boundary/profile/conditioning diagnostics. Wald/Hessian SEs for rho under-cover on modest grids; prefer profile/bootstrap/Bayesian intervals for rho.}
 \examples{
-data(afs_wheat_grid)
-d <- afs_data(afs_wheat_grid,"yield","plot_id",row="row",col="col",block="block",genotype="genotype")
-des <- afs_design(d,"rcbd",block="block",genotype="genotype",fixed="genotype",random="block")
-\dontrun{m <- afs_fit_ar1xar1(yield ~ genotype,d,des); afs_ar1xar1_diagnose(m)}
-\dontrun{afs_ar1xar1_profile(m,rho_row=seq(0,.8,.1),rho_col=seq(0,.8,.1))}
-\dontrun{afs_fit_ar1xar1(yield ~ genotype,d,des,spec=afs_ar1xar1(rho_col=.3,estimate="row"))}
+data(afs_ar1xar1_truth)
+d <- afs_data(afs_ar1xar1_truth, "yield", "plot_id", row = "row", col = "col",
+              block = "block", treatment = "treatment")
+des <- afs_design(d, "rcbd", block = "block", treatment = "treatment",
+                  fixed = "treatment", random = "block")
+## Fixed-rho fit + diagnostics execute quickly and are run here.
+m_fixed <- afs_fit_ar1xar1(yield ~ treatment, d, des,
+                           spec = afs_ar1xar1(rho_row = .5, rho_col = .3,
+                                              estimate = "none"))
+afs_ar1xar1_diagnose(m_fixed, checks = c("boundary", "residual"))
+## Estimating both rhos by native profile REML takes ~1 min on the wheat
+## grid: declared heavy opt-in, otherwise this SKIP is printed.
+if (identical(Sys.getenv("AGRIFIELDSPATIAL_RUN_HEAVY_EXAMPLES"), "true")) {
+  m <- afs_fit_ar1xar1(yield ~ treatment, d, des)
+  afs_ar1xar1_diagnose(m)
+  afs_ar1xar1_profile(m, rho_row = c(0, .4, .8), rho_col = c(0, .4, .8),
+                      refine = FALSE)
+} else {
+  cat("SKIP (declared): estimated-rho AR1xAR1 fit/profile not run; set",
+      "AGRIFIELDSPATIAL_RUN_HEAVY_EXAMPLES=true to run it.\n")
+}
 }

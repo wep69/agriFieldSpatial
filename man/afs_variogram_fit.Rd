@@ -22,12 +22,19 @@ afs_variogram_fit(vgm, candidates = NULL, family = NULL,
 \description{Fits theoretical structures without treating WLS/OLS criteria as interchangeable with likelihood criteria. Native 0.3.0 fitting covers conservative covariance families; optional \code{gstat} and \code{geoR} routes provide cross-backend expansion.}
 \examples{
 data(afs_wheat_grid)
-d <- afs_data(afs_wheat_grid, "yield", "plot_id", row="row", col="col", block="block", genotype="genotype")
+d <- afs_data(afs_wheat_grid, "yield", "plot_id", row = "row", col = "col",
+              block = "block", genotype = "genotype")
 m <- afs_fit_classical(yield ~ block + genotype, d)
 v <- afs_variogram(m, n_lags = 8)
 afs_variogram_fit(v, family = "exponential", method = "wls")
 fits <- afs_variogram_fit(v,
-  candidates = afs_variogram_candidates(v, families = c("spherical", "gaussian")))
+  candidates = afs_variogram_candidates(v, families = c("spherical",
+                                                        "gaussian")))
 fits
-\dontrun{afs_variogram_fit(v, family = "matern", method = "reml", backend = "geoR")}
+## REML via geoR is an optional Suggests backend.
+if (requireNamespace("geoR", quietly = TRUE)) {
+  afs_variogram_fit(v, family = "matern", method = "reml", backend = "geoR")
+} else {
+  cat("SKIP (declared): optional backend 'geoR' is not installed.\n")
+}
 }

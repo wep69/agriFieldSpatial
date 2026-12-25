@@ -21,8 +21,12 @@ afs_fit_ar1(formula, data, axis = c("row", "col"), coordinate = NULL,
 \description{Fits correlation that decays geometrically with ordered lattice lag. Irregular spacing is rejected; continuous-space covariance should be used instead. Release 0.5.0 refuses fixed-rho translation to glmmTMB because it is not mapped silently.}
 \examples{
 data(afs_wheat_grid)
-d <- afs_data(afs_wheat_grid,"yield","plot_id",row="row",col="col",block="block",genotype="genotype")
-\dontrun{afs_fit_ar1(yield ~ block + genotype,d,axis="row",group="col",engine="nlme")}
-\dontrun{afs_fit_ar1(yield ~ block + genotype,d,axis="col",group="row",rho=.4,estimate_rho=FALSE,engine="nlme")}
-\dontrun{afs_moran(afs_fit_ar1(yield ~ block + genotype,d,axis="row",group="col"))}
+d <- afs_data(afs_wheat_grid, "yield", "plot_id", row = "row", col = "col",
+              block = "block", genotype = "genotype")
+afs_fit_ar1(yield ~ block + genotype, d, axis = "row", group = "col",
+            engine = "nlme")
+afs_fit_ar1(yield ~ block + genotype, d, axis = "col", group = "row",
+            rho = .4, estimate_rho = FALSE, engine = "nlme")
+afs_moran(afs_fit_ar1(yield ~ block + genotype, d, axis = "row",
+                      group = "col"))
 }

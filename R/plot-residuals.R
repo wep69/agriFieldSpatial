@@ -3,7 +3,7 @@
 #' @param model An `afs_model` fitted through `agriFieldSpatial`.
 #' @param type Residual type: conditional, marginal, pearson, standardized, or DHARMa.
 #' @param flag Optional logical vector of plot flags or column name in the canonical data.
-#' @param ... Reserved for plotting adapters.
+#' @param ... Optional `title`.
 #' @return A `ggplot2` residual map with preserved plot IDs and residual metadata.
 #' @examples
 #' d <- data.frame(plot=1:12,block=rep(1:3,each=4),row=rep(1:3,each=4),col=rep(1:4,3),trt=rep(letters[1:4],3),y=1:12+rnorm(12))
@@ -33,10 +33,25 @@ afs_residual_map <- function(model, type = c("conditional", "marginal", "pearson
     map$flag <- flag
   }
   if (anyDuplicated(paste(map$x, map$y, sep = "::"))) afs_abort("AFS_E_DUPLICATE_CELL", "A residual map cannot be constructed while multiple plots occupy the same declared location.")
-  p <- ggplot2::ggplot(map, ggplot2::aes(x = x, y = y, fill = residual)) + ggplot2::geom_tile(linewidth = 0.25, colour = "grey70") + ggplot2::coord_equal() + ggplot2::theme_minimal() + ggplot2::labs(x = if (coord == "grid") "Column" else "x", y = if (coord == "grid") "Row" else "y", fill = paste(type, "residual"))
+  dots <- list(...)
+  coord_unit <- afs_coord_unit(dat)
+  fill_name <- paste(type, "residual")
+  p <- ggplot2::ggplot(map, ggplot2::aes(x = x, y = y, fill = residual)) +
+    ggplot2::geom_tile(linewidth = 0.25, colour = "grey70") +
+    ggplot2::coord_equal() + theme_afs() +
+    ggplot2::labs(title = afs_plot_title(dots, "Residual map"),
+      subtitle = paste0("Residual type: ", type, "; engine: ", model$engine,
+                        "; diverging palette centred at zero (symmetric limits)"),
+      x = if (coord == "grid") "Column" else paste0("x", afs_unit_suffix(coord_unit)),
+      y = if (coord == "grid") "Row" else paste0("y", afs_unit_suffix(coord_unit)),
+      fill = fill_name,
+      caption = paste0(if (any(map$flag)) "Circled plots are flagged. " else "",
+                       if (anyNA(map$residual)) "Grey cells are missing residuals." else "")) +
+    afs_div_scale(fill_name, map$residual)
   if (coord == "grid") p <- p + ggplot2::scale_y_reverse()
   if (any(map$flag)) p <- p + ggplot2::geom_point(data = map[map$flag, , drop = FALSE], shape = 21, fill = NA, size = 4, stroke = 1)
   attr(p, "afs_residual_data") <- tibble::as_tibble(map)
   attr(p, "afs_residual_type") <- type
-  p
+  afs_attach_plot(p, map, paste0("Map of ", fill_name, "s; blue is negative, red is positive, white is zero."),
+                  "diverging (centred at zero)")
 }

@@ -4,7 +4,7 @@ test_that("regression kriging combines mean and spatial components exactly", {
   z$yield <- 10 + 2*z$elev + c(-.4,.2,.1,-.2,.3,-.1,.2,-.3,.2,-.2,.1,.1)
   d <- afs_data(z,"yield","plot_id",row="row",col="col")
   lm0 <- afs_fit_classical(yield ~ elev,d)
-  v <- afs_variogram(lm0,n_lags=4)
+  v <- afs_variogram(lm0,cutoff=3.5,width=0.75)
   vf <- afs_variogram_fit(v,family="exponential",backend="native")
   nd <- data.frame(row=c(1.5,2.5),col=c(2.5,3.5),elev=c(2.75,4.25))
   rk <- suppressWarnings(afs_regression_krige(yield ~ elev,d,model=vf,newdata=nd,backend="native"))

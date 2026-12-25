@@ -4,7 +4,7 @@ test_that("native RCBD is balanced and reproducible", {
   da <- S7::prop(a,"metadata")$support_data; db <- S7::prop(b,"metadata")$support_data
   expect_equal(da,db)
   expect_true(all(table(da$block,da$treatment)==1))
-  expect_false(anyDuplicated(da$plot_id))
+  expect_identical(anyDuplicated(da$plot_id), 0L)
 })
 
 test_that("field capacity is enforced", {

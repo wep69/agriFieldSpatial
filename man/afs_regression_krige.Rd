@@ -19,12 +19,9 @@ afs_regression_krige(formula, data, model = NULL, newdata,
 \description{Combines an explicitly fitted mean/trend model with kriging of its residual spatial process.}
 \details{Treatment and genotype variables enter only when explicitly included in the formula; they are never inferred as spatial drift covariates.}
 \examples{
-\dontrun{
 data(afs_wheat_grid)
 d <- afs_data(afs_wheat_grid,"yield","plot_id",row="row",col="col",block="block",genotype="genotype")
-nd <- as.data.frame(d[1:3,]); nd$row <- nd$row + .2; nd$col <- nd$col + .2
-afs_regression_krige(yield ~ block + genotype,d,newdata=nd,backend="native")
-afs_regression_krige(yield ~ block + genotype,d,newdata=nd,residual_model="exponential",backend="native")
-rk <- afs_regression_krige(yield ~ block + genotype,d,newdata=nd); rk$components
-}
+nd <- transform(as.data.frame(d[1:3,]), row=row+0.2, col=col+0.2)
+rk <- afs_regression_krige(yield ~ factor(block)+factor(genotype),d,newdata=nd,residual_model="exponential",backend="native")
+rk$predictions
 }

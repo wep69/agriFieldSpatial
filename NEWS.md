@@ -1,3 +1,260 @@
+# agriFieldSpatial 1.1.0
+
+* Presentation layer: tidy/glance/autoplot, labelled uncertainty in tables and figures, and `afs_report()`.
+* Posterior summaries (HDI/pd/ROPE with declared thresholds), known-truth calibration with MCSE and flagged undercoverage, prior sensitivity and posterior decision under a declared loss plan.
+* Complete documentation reference (92 exports), executed examples and vignettes.
+
+# agriFieldSpatial 1.0.0.9008 (development, Fase 4 - fechamento Rd)
+
+## Documentation (Fase 4, closing)
+
+- Fixed the two `R CMD check --as-cran` WARNINGs found in the 1.0.0.9007
+  validation, documentation only: the ten bootstrap/diagnostic topics
+  that lacked an arguments section (`afs_bootstrap`, `afs_influence`,
+  `afs_local_anomaly`, `afs_model_boot`, `afs_outlier`,
+  `afs_precision_boot`, `afs_rank_boot`, `afs_robust_sensitivity`,
+  `afs_spatial_residuals`, `afs_variogram_boot`) now document every
+  argument, including the previously undocumented `dgp`/`dgp_weights`
+  (model, precision and variogram bootstrap) and `bounds` (variogram
+  bootstrap) in both usage and arguments; the S3 usage entries in
+  `afs_autoplot`, `afs_print` and `tidy` use the `\method` markup, and
+  the explicit `n`/`digits` arguments of the posterior-summary,
+  prior-sensitivity and calibration print methods are documented.
+- No API, NAMESPACE, estimator or R code change in this entry; the
+  proposed README, formatted cheatsheet and infographic colour schemes
+  remain outside the package tarball for approval, the package README
+  is unchanged and nothing is published.
+
+# agriFieldSpatial 1.0.0.9007 (development, Fase 4 - documentacao)
+
+## Documentation (Fase 4)
+
+- Reference is complete and unambiguous: all 92 NAMESPACE exports and all
+  105 registered S3 methods have exactly one Rd alias (81 topics, 213
+  aliases, no duplicates; the stale duplicated `afs_genetic_estimands`
+  topic and duplicated variogram aliases were removed). A root
+  `_pkgdown.yml` lists every topic exactly once (no orphans) and all 18
+  vignettes as articles.
+- No `\dontrun`/`\donttest` remains in `man/`. The 53 former occurrences
+  became executed examples (small declared sizes where the production
+  size is long), optional-backend guards that run when the Suggests
+  package is installed and print a declared SKIP otherwise, heavy
+  opt-in guards (`AGRIFIELDSPATIAL_RUN_HEAVY_EXAMPLES=true`) for INLA and
+  estimated-rho AR1xAR1 fits, and one declared reference-only contract
+  (`afs_bayes_mcmc()`, whose backend-native priors/starting/tuning are
+  never defaulted). Item-by-item audit in
+  `fase4/auditoria_eval_false.md` (outside the package tarball).
+- Every vignette (v00-v17) declares its executed and non-executed code
+  blocks at the top; v02-v17 gained a thematic executed chunk, so all 18
+  vignettes now execute visible code at build time (52 visible executed
+  chunks of 142 knitr chunks; 83 `eval=FALSE` chunks and 135 plain
+  reference fences remain declared non-executed reference material).
+- `inst/CITATION` reads the version from the installed package metadata
+  (development builds declared as such) and carries both authors' ORCIDs;
+  it no longer hard-codes version 1.0.0.
+- Proposed README (8 self-contained examples proved in isolated clean
+  sessions), a formatted visual cheatsheet covering all 92 exports and
+  infographic colour-scheme proposals were prepared outside the package
+  tarball (`fase4/` in the working tree) for approval; the package README
+  is unchanged and nothing is published.
+- No API, NAMESPACE or estimator change in this entry.
+
+# agriFieldSpatial 1.0.0.9006 (development, Fase 3 - verificacao cega)
+
+- Blind-verification fixes in `afs_calibration()`: attempted-denominator
+  failure values are now metric-specific. A failed replicate scores the
+  Brier error of a 0 probability, `(0 - indicator)^2` (previously 0, a
+  perfect score), and `replicate_failure_rate` counts failures as 1
+  (previously always 0). `contrast_bias` no longer carries a nominal
+  level, so it can never trigger the under-coverage flag/warning.
+- Posterior representations validate what they summarise: invalid
+  Normal-mixture components (non-finite means, `sd <= 0`, negative or
+  zero-total weights) and invalid INLA rho-grid weights/support are
+  refused with `AFS_E_POSTERIOR_SOURCE`, and non-finite MCMC draws are
+  excluded only with an explicit `AFS_W_BAYES_DIAGNOSTICS` warning
+  naming the count, never silently.
+
+# agriFieldSpatial 1.0.0.9005 (development, Fase 3 - incerteza/calibracao)
+
+- Posterior uncertainty layer (new `afs_*` API, no new Bayesian engine, no
+  default prior): `afs_posterior_summary()` computes HDI (shortest
+  connected interval, mass declared), equal-tail credible intervals,
+  probability of direction and ROPE from retained posterior distributions
+  only -- MCMC draws, the weighted INLA rho grid, grid-weighted Normal
+  mixtures of fixed-effect marginals (components now retained in
+  `$posterior$fixed_mixture_components`), and INLA marginal densities /
+  declared Normal approximations. Threshold and ROPE delta/interval must
+  be declared (otherwise those columns are `NA`); MCMC rows carry bulk
+  ESS, R-hat and MCSE, deterministic grid/mixture rows declare MCSE `NA`
+  and grid ESS as effective support. Bootstrap objects and unlabelled
+  numeric vectors are refused with `AFS_E_POSTERIOR_SOURCE`: HDI/ROPE are
+  never applied to a bootstrap frequency.
+- `afs_posterior_decision()`: posterior exceedance probability and
+  expected exceedance magnitude for a declared threshold; a decision is
+  only made under a declared false-positive/false-negative loss plan
+  (expected-loss comparison), otherwise the probability is reported with
+  no recommendation. A failed convergence gate errors by default in
+  decisions and warns downstream in summaries
+  (`AFS_W_BAYES_GATE_FAILED` / `AFS_E_BAYES_GATE_FAILED`); grid boundary
+  mass, concentrated grid failures and CPO failures are re-declared
+  downstream.
+- `afs_bayes_prior_sensitivity()`: compares posterior summaries across
+  explicitly re-fitted objects under different declared priors (same-data
+  hash check, identical-prior warning, deltas vs reference scenario).
+- `afs_calibration()`: executable known-truth calibration (declared
+  `n_sim`/`B`, MCSE on every metric, attempted denominator) of
+  parametric-bootstrap percentile coverage, posterior HDI/credible
+  coverage (conjugate Normal contrast posterior under an explicit prior,
+  plug-in SE, labelled as such), bias/RMSE, Brier score, and
+  selection/rank bootstrap frequencies vs the true top-k. Coverage
+  significantly below nominal warns
+  (`AFS_W_CALIBRATION_UNDERCOVERAGE`) and is flagged in the summary:
+  under-coverage (e.g. classical analysis of a spatially correlated
+  field) is reported, not hidden.
+
+# agriFieldSpatial 1.0.0.9004 (development, Fase 2 - verificacao cega visual)
+
+- Blind visual verification fixes: long subtitles/captions wrap instead of
+  clipping at standard figure sizes (kriging panels wrap narrower); the
+  genetic forest plot only draws a zero reference when zero is inside the
+  estimand range; bootstrap rank panels share one rank scale with no zero
+  line; variogram-parameter bootstrap histograms use a pseudo-log x scale
+  so boundary replicates do not compress the bulk; power/operating
+  characteristics are faceted by metric on their own scales; directional
+  variogram facets and Bayes rho legend follow numeric/declared order; the
+  empirical variogram y axis starts at zero; `glance()` for Bayes objects
+  reports `gate_passed = NA` when no gate was evaluated (grid/INLA).
+- `afs_data(units = )` accepts a named character vector as well as a list,
+  canonicalises `coordinates`/`coordinate` to `coordinate_units`, and the
+  canonical keys (`response`, `coordinate_units`) are documented.
+
+# agriFieldSpatial 1.0.0.9003 (development, Fase 2 - apresentacao)
+
+- Presentation layer: `autoplot()`/`plot()` methods (ggplot2 generic
+  re-exported) for variogram + fitted curve, kriging prediction and kriging
+  SD side by side (separate colour scales), model-comparison delta vs the
+  declared baseline, genetic forest plot with intervals, bootstrap
+  distributions (precision/rank/model/variogram), Bayesian posterior
+  (rho-grid marginals, MCMC draws, or credible-interval forest), power and
+  future-design metrics with MCSE bars, and precision gain. Every figure has
+  title/subtitle/axis units where declared, a declared colourblind-safe
+  palette (`afs_palettes()`: viridis sequential, zero-centred diverging,
+  Okabe-Ito categorical), and `afs_plot_data`/`afs_alt_text`/`afs_palette`
+  attributes. Residual and centred/z heatmaps use the diverging scale with
+  symmetric limits; categorical fills with more than 12 levels warn;
+  missing cells have their own legend entry.
+- `tidy()`/`glance()` methods (own generics, no broom import) for the main
+  result classes. Intervals travel with `interval_level`, `interval_type`
+  and `interval_source`; variogram bin bounds are `bin_lower`/`bin_upper`;
+  kriging gains a labelled normal plug-in prediction interval and
+  `kriging_sd`; comparison tidy is long-format delta vs baseline with
+  direction; design-evaluation tidy carries Monte Carlo intervals.
+- Bootstrap frequencies are named `frequency_gain_positive` /
+  `frequency_top_k` (with MCSE and attempted-denominator variants) in the
+  stored summaries, print and reports; `probability_*` columns remain as
+  deprecated aliases with identical values. Percentile summaries carry
+  `interval_level = 0.95`, `interval_type` and `interval_source`.
+- `print()` methods declare truncation ("showing k of n rows"), honour
+  `n`/`digits`, and headers show interval level/type (genetic, bootstrap,
+  Bayes), alpha and nominal coverage level (power), convergence/logLik/AICc
+  (model, variogram fit), baseline and criterion directions (comparison),
+  and attempted/successful/failed counts (bootstrap/power/design).
+- `afs_report()` honours and validates `sections` (unknown sections error
+  with the available list), emits real Markdown tables (no
+  `capture.output()` tibble dumps), embeds a PNG figure with alternative
+  text in md (data URI), html and docx when the object carries plottable
+  data, warns about teaching/simulation data for any derived class
+  (metadata flag or match to a frozen teaching dataset), includes the
+  stored/supplied call or declares its absence under `include_code`, and
+  now also reports bootstrap, Bayesian, kriging, genetic, power, variogram,
+  variogram-fit, precision and design-recommendation objects.
+- Decorative parameters implemented: `afs_heatmap(statistic = "mean")`
+  colours plots by their declared treatment/genotype group mean (explicit
+  error without a grouping role) and `afs_field_map(show_design = TRUE)`
+  overlays block labels and declared design roles.
+- `theme_afs()` and `afs_palettes()` are exported; `grid`/`grDevices`
+  (base) join Imports for the two-panel kriging figure and report PNGs.
+
+# agriFieldSpatial 1.0.0.9002 (development, Fase 1 - contestacoes da verificacao cega)
+
+- B1: `afs_compare()` no longer crashes on lme4 (S4) candidates; backend fit
+  fields are accessed through an S4-safe helper everywhere comparison and
+  bootstrap code reads them. A requested criterion that is unavailable for a
+  candidate is excluded with an explicit warning naming it.
+- B2: MCMC diagnostics align chains by parameter name and never recycle
+  draws: unequal chain lengths, non-finite draws, constant (stuck-sampler)
+  chains and single chains invalidate R-hat/ESS and cannot pass the
+  convergence gate. ESS is capped at the retained draw count.
+- B3: the lme4 parametric bootstrap DGP is constructed directly from
+  X/Z/beta/Lambda (unconditional new random effects; conditional on plug-in
+  conditional modes for the rank bootstrap), replacing the failing
+  `simulate(re.form = NULL)` route that failed every random-genotype
+  rank-bootstrap replicate.
+- B4: BLUE/SED for nlme `lme` fits use fixed effects (`fixed.effects()`),
+  not per-group `coef()`; PEV columns declare their estimand (random effect
+  `u`, not the location-shifted estimate).
+- B5: native geostatistical fitting with `nugget = FALSE` no longer carries
+  a flat log-nugget parameter, so `df`/AICc/BIC count only estimated
+  covariance parameters. Huge Matérn/Cauchy shape or range beyond the field
+  extent now warns at fit time.
+- B6: `afs_power()` coverage honours `alpha` (interval level `1 - alpha`),
+  and power/coverage/selection all use the attempted-replicate denominator
+  (failure = non-rejection / zero coverage / zero accuracy), with labelled
+  conditional-on-success rows and per-row definitions.
+- B7: data/field identity hashes are row-order invariant (rows sorted by
+  `plot_id`), and classical/lme4/nlme/native-spatial bootstrap draws are
+  generated in canonical `plot_id` order, so the same seed gives the same
+  per-plot realisation under input row permutation. Gaussian draws use the
+  Cholesky factor (unique/stable) rather than an eigenbasis, which rotated
+  arbitrarily in near-degenerate eigenspaces.
+- Suite errors: cokriging projects a boundary-singular LMC to the nearest
+  positive-definite model with a warning and retained before/after psills;
+  Bayesian AR1xAR1 no longer passes the unsupported `scale.model` option to
+  INLA `generic0` and corrects each cell log marginal likelihood by
+  `+ 0.5 * log|Q|` (the determinant INLA omits), without which the rho
+  posterior collapses to zero; SpATS converts declared grouping columns to
+  factors before fitting.
+- Minors: explicit `n_lags` is honoured (empty bins warned, not merged);
+  quantile MCSE is NA under a point mass at the quantile; precision-gain
+  definitions are complete and empty precision-bootstrap draws no longer
+  warn about unknown columns; classical DGP likelihood is labelled ML;
+  variogram REML complexity no longer counts the profiled mean; kriging
+  `trend`/`beta` with ordinary kriging is an error and the `residual`
+  target semantics are declared; AR1xAR1 rho SE coverage limits are
+  documented and retained in diagnostics.
+
+# agriFieldSpatial 1.0.0.9001 (development, Fase 1 - nucleo)
+
+- Fixed mixed-baseline random-term parentheses: `~ 1 | block` is now a random
+  intercept in lme4, not a random slope; a block declared fixed is no longer
+  promoted to random, and the workflow keeps block fixed with a fixed genotype
+  so the geostatistical candidate remains admissible.
+- Model comparison refuses different data, never compares ML against REML
+  likelihoods (AICc/BIC become `NA` with a warning), counts covariance
+  parameters in `df`, and uses one conditional (nugget) definition of
+  `residual_variance` everywhere, with `marginal_variance` reported separately.
+  `residual_spatial` uses whitened residuals for native spatial models.
+- BLUE/SED are now computed natively (GLS) for classical, lme4, nlme and native
+  geostatistical/AR1xAR1 models, including teaching data with numeric
+  block/genotype; BLUP location averages fixed factors, reliability uses
+  conditional PEV, and native AR1xAR1 random-genotype BLUP/PEV/SED/Cullis are
+  available through mixed-model equations.
+- Corrected Cressie-Hawkins (missing 1/2 factor) and modulus (pi/4 correction)
+  variogram estimators and `gamma(0) = 0`; periodic covariance is no longer
+  registered as kriging/simulation admissible in 2D. Native variogram fitting
+  uses Cressie model-based WLS weights, default finite bounds, multi-start and
+  boundary/weak-identification diagnostics; likelihood AIC counts the profiled
+  mean and LOOCV is exact ordinary-kriging LOO.
+- Kriging: fixed block-kriging dimension bug (check example), cell-center block
+  discretization, hull-boundary support, anisotropy-aware neighborhoods and
+  gstat coordinate transformation, training-data identity guard, regression
+  kriging with simple kriging of residuals and exact plug-in variance including
+  mean uncertainty, and CV `std_error` as the SD of standardized errors
+  (`bias_z` added) with residual-leakage declared.
+- Power now tests exactly the declared two-level contrast with design-adjusted
+  means/SE, selects on adjusted means, uses fit-SE coverage for the latent mean,
+  and keeps failures in proportion denominators.
+
 # agriFieldSpatial 1.0.0 — Consolidated Scientific Release
 
 - Froze the public API at **75 functions plus eight S7 specification classes = 83 exports**; no estimator was added solely for the major-version milestone.

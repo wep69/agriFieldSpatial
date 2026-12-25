@@ -27,8 +27,18 @@ afs_simulate_design(
 \value{An S7 \code{AfsDesign}.}
 \description{Generates a design/layout only. It never invents response values.}
 \examples{
-afs_simulate_design("rcbd",c("A","B","C"),reps=4,seed=1)
-f <- AfsField(field_id="f",row=rep(1:6,each=6),col=rep(1:6,6),x=NULL,y=NULL,plot_width=NULL,plot_length=NULL,coordinate_units=NULL,orientation=NULL,crs=NULL,missing_cells=data.frame(),metadata=list())
-afs_simulate_design("rcbd",paste0("G",1:6),field=f,reps=4,seed=2)
-\dontrun{afs_simulate_design("alpha_lattice",paste0("G",1:80),reps=2,backend="FielDHub",seed=3)}
+afs_simulate_design("rcbd", c("A", "B", "C"), reps = 4, seed = 1)
+f <- AfsField(field_id = "f", row = rep(1:6, each = 6), col = rep(1:6, 6),
+              x = NULL, y = NULL, plot_width = NULL, plot_length = NULL,
+              coordinate_units = NULL, orientation = NULL, crs = NULL,
+              missing_cells = data.frame(), metadata = list())
+afs_simulate_design("rcbd", paste0("G", 1:6), field = f, reps = 4, seed = 2)
+## Alpha-lattice generation is routed to optional FielDHub.
+if (requireNamespace("FielDHub", quietly = TRUE)) {
+  ## Incomplete-block size k is explicit (never guessed).
+  afs_simulate_design("alpha_lattice", paste0("G", 1:80), reps = 2,
+                      backend = "FielDHub", seed = 3, k = 4)
+} else {
+  cat("SKIP (declared): optional backend 'FielDHub' is not installed.\n")
+}
 }

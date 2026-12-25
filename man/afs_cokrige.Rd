@@ -16,12 +16,17 @@ afs_cokrige(primary, secondary, coordinates, newdata, models = NULL,
 \item{...}{Arguments forwarded to LMC fitting.}
 }
 \value{An \code{afs_kriging} object retaining primary predictions, cross-variogram and fitted LMC diagnostics.}
-\description{Supports multivariable cokriging when a scientifically meaningful secondary variable and cross-covariance structure are available.}
+\description{Supports multivariable cokriging when a scientifically meaningful secondary variable and cross-covariance structure are available. A boundary-singular (non-positive-definite) fitted LMC is projected to the nearest positive-definite model with a warning and retained before/after psills.}
 \examples{
-\dontrun{
-df <- data.frame(x=1:10,y=rep(1:2,5),yield=rnorm(10),ec=rnorm(10))
-afs_cokrige("yield","ec",df,data.frame(x=5.5,y=1.5))
-afs_cokrige(df$yield,df$ec,df[c("x","y")],data.frame(x=5.5,y=1.5))
-afs_cokrige("yield","ec",df,data.frame(x=c(3,7),y=c(1,2)),fit_lmc=TRUE)
+set.seed(20261225)
+g <- expand.grid(x = 1:5, y = 1:4)
+df <- data.frame(x = g$x, y = g$y,
+                 p = 10 + 2 * g$x + g$y + stats::rnorm(nrow(g), 0, 0.4),
+                 s = 5 + g$x + 0.5 * g$y + stats::rnorm(nrow(g), 0, 0.4))
+## gstat is an optional Suggests backend: run when installed, else SKIP.
+if (requireNamespace("gstat", quietly = TRUE)) {
+  afs_cokrige("p", "s", df, data.frame(x = 3.5, y = 2.5))
+} else {
+  cat("SKIP (declared): optional backend 'gstat' is not installed.\n")
 }
 }

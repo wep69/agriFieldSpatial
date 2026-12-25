@@ -10,9 +10,19 @@ afs_geostat_coord_data <- function(data) {
   list(coords=out,system=sys)
 }
 
+# Theta holds exactly the estimated covariance parameters.  With
+# nugget = FALSE there is no log-nugget component at all: keeping a flat,
+# unidentified dimension both wastes the optimizer and overcounts df/AICc
+# by one (B5).
+afs_geostat_unpack_theta <- function(theta, family, nugget) {
+  if (nugget) return(afs_vgm_unpack_theta(theta, family))
+  p <- afs_vgm_unpack_theta(c(log(1e-12), theta), family)
+  p$nugget <- 0
+  p
+}
+
 afs_geostat_native_nll <- function(theta, y, X, coords, family, method, nugget, anisotropy) {
-  p <- afs_vgm_unpack_theta(theta, family)
-  if (!nugget) p$nugget <- 0
+  p <- afs_geostat_unpack_theta(theta, family, nugget)
   C <- tryCatch(afs_vgm_covariance(coords,family,p$nugget,p$psill,p$range,p$shape,anisotropy,jitter=1e-10),error=function(e) NULL)
   if (is.null(C)) return(1e100)
   R <- tryCatch(chol(C),error=function(e) NULL); if (is.null(R)) return(1e100)
@@ -38,9 +48,10 @@ afs_geostat_native_fit <- function(formula,data,covariance,nugget,anisotropy,met
   ols <- stats::lm.fit(X,y); rr <- y-as.numeric(X%*%ols$coefficients); vr <- stats::var(rr); dm <- as.matrix(stats::dist(coords)); pos <- dm[upper.tri(dm) & dm>0]
   init <- list(nugget=if(nugget) max(vr*0.15,1e-8) else 1e-12, psill=max(vr*0.85,1e-8), range=max(stats::median(pos),1e-8), shape=if(covariance=="matern")0.5 else if(covariance=="cauchy")1 else NA_real_)
   theta0 <- afs_vgm_pack_start(init,covariance)
+  if (!nugget) theta0 <- theta0[-1L]
   obj <- function(th) afs_geostat_native_nll(th,y,X,coords,covariance,method,nugget,anisotropy)
   op <- tryCatch(stats::optim(theta0,obj,method="BFGS",control=control),error=function(e)e); if(inherits(op,"error")) afs_abort("AFS_E_BACKEND_CAPABILITY",paste0("Native geostatistical optimization failed: ",conditionMessage(op)))
-  p <- afs_vgm_unpack_theta(op$par,covariance); if(!nugget)p$nugget<-0
+  p <- afs_geostat_unpack_theta(op$par,covariance,nugget)
   C <- afs_vgm_covariance(coords,covariance,p$nugget,p$psill,p$range,p$shape,anisotropy,jitter=1e-10); Ci <- solve(C); XtCiX<-crossprod(X,Ci%*%X); beta<-as.numeric(solve(XtCiX,crossprod(X,Ci%*%y))); names(beta)<-colnames(X)
   fitted <- as.numeric(X%*%beta); resid <- y-fitted; n<-length(y); k<-length(op$par)+length(beta); ll <- -as.numeric(op$value); aic<- -2*ll+2*k; bic<- -2*ll+log(n)*k
   list(coefficients=beta,parameters=p,logLik=ll,aic=aic,bic=bic,objective=op$value,convergence=op$convergence,
@@ -80,7 +91,7 @@ afs_fit_geostat <- function(formula, data, design = NULL,
   if(!is.null(anisotropy)) { if(!is.list(anisotropy)||is.null(anisotropy$angle)||is.null(anisotropy$ratio)||!is.finite(anisotropy$angle)||!is.finite(anisotropy$ratio)||anisotropy$ratio<1) afs_abort("AFS_E_VARIOGRAM_INVALID","`anisotropy` must contain finite `angle` and `ratio >= 1`.") }
   if(!is.null(design)) {
     pol <- afs_prop(design,"fixed_random_policy"); rnd <- pol$random_columns %||% character()
-    if(length(rnd)) afs_abort("AFS_E_BACKEND_CAPABILITY","`afs_fit_geostat()` 0.4.0 is a correlated-residual fixed-mean likelihood model. Declared random treatment/genotype effects require the mixed spatial model layer introduced in 0.5.0.")
+    if(length(rnd)) afs_abort("AFS_E_BACKEND_CAPABILITY",paste0("`afs_fit_geostat()` 0.4.0 is a correlated-residual fixed-mean likelihood model and cannot carry the declared random term(s): ",paste(rnd,collapse=", "),". Declare them fixed for this candidate or use a mixed spatial model layer (native AR1xAR1 with random groups, lme4/nlme mixed baselines)."))
   }
   selected <- engine
   if(engine=="auto") selected <- "native"
@@ -94,7 +105,20 @@ afs_fit_geostat <- function(formula, data, design = NULL,
     out <- afs_model_bundle(obj,dat,design,formula,engine="native_geostat",role="geostatistical_likelihood",REML=identical(method,"reml"),
                             routing_log=tibble::tibble(step="fit_geostat",requested_engine=engine,selected_engine="native",covariance=covariance,method=method),
                             backend_diagnostics=list(covariance=covariance,parameters=fit$parameters,logLik=fit$logLik,aic=fit$aic,bic=fit$bic,anisotropy=anisotropy,convergence=fit$convergence))
-    out$analysis_rows <- fit$analysis_rows; out$spatial_parameters<-fit$parameters; out$logLik<-fit$logLik; out$aic<-fit$aic; out$bic<-fit$bic; out$covariance_family<-covariance; out$anisotropy<-anisotropy; return(out)
+    out$analysis_rows <- fit$analysis_rows; out$spatial_parameters<-fit$parameters; out$logLik<-fit$logLik; out$aic<-fit$aic; out$bic<-fit$bic; out$covariance_family<-covariance; out$anisotropy<-anisotropy
+    # Weak-identification flags at fit time (not only in compare): a huge
+    # shape or a range beyond the field extent is a boundary estimate.
+    cc_rng <- afs_geostat_coord_data(dat)$coords[fit$analysis_rows,,drop=FALSE]
+    extent <- max(stats::dist(cc_rng), na.rm=TRUE)
+    reasons <- c(
+      if (is.finite(fit$parameters$shape %||% NA_real_) && fit$parameters$shape > 10)
+        paste0("fitted ",covariance," shape = ",signif(fit$parameters$shape,3)," is very large: shape/range are weakly identified and the covariance is near a limiting form"),
+      if (is.finite(fit$parameters$range) && is.finite(extent) && fit$parameters$range > extent)
+        paste0("fitted range (",signif(fit$parameters$range,3),") exceeds the field extent (",signif(extent,3),"): sill/range are weakly identified"))
+    out$backend_diagnostics$boundary <- length(reasons) > 0L
+    out$backend_diagnostics$boundary_reasons <- reasons
+    if (length(reasons)) afs_warn("AFS_W_BOUNDARY_ESTIMATE", paste(reasons, collapse="; "))
+    return(out)
   }
   if(selected=="nlme") {
     if(!requireNamespace("nlme",quietly=TRUE)) afs_abort("AFS_E_BACKEND_MISSING","Backend `nlme` is not installed.")
@@ -105,7 +129,7 @@ afs_fit_geostat <- function(formula, data, design = NULL,
     corobj <- corfun(form=~.afs_x+.afs_y,nugget=nugget)
     gls_control <- if (inherits(control, "glsControl")) control else do.call(nlme::glsControl, control)
     fm <- tryCatch(nlme::gls(formula,data=dd,correlation=corobj,method=if(method=="reml")"REML" else "ML",na.action=stats::na.exclude,control=gls_control),error=function(e) afs_abort("AFS_E_BACKEND_CAPABILITY",paste0("nlme geostatistical fit failed: ",conditionMessage(e))))
-    out<-afs_model_bundle(fm,dat,design,formula,engine="nlme",role="geostatistical_likelihood",REML=identical(method,"reml"),routing_log=tibble::tibble(step="fit_geostat",requested_engine=engine,selected_engine="nlme",covariance=covariance,method=method),backend_diagnostics=list(covariance=covariance,correlation=nlme::coef(fm$modelStruct$corStruct,unconstrained=FALSE)))
+    out<-afs_model_bundle(fm,dat,design,formula,engine="nlme",role="geostatistical_likelihood",REML=identical(method,"reml"),routing_log=tibble::tibble(step="fit_geostat",requested_engine=engine,selected_engine="nlme",covariance=covariance,method=method),backend_diagnostics=list(covariance=covariance,correlation=stats::coef(fm$modelStruct$corStruct,unconstrained=FALSE)))
     out$covariance_family<-covariance; return(out)
   }
   if(selected=="geoR") {

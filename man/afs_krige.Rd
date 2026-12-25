@@ -34,7 +34,7 @@ afs_krige_block(x, model, blocks, discretization = NULL,
 }
 \value{An S3 \code{afs_kriging} object retaining predictions, variance, routing, model, support, and hashes.}
 \description{Performs geostatistical prediction while preserving the distinction between treatment/genotype inference and spatial-process interpolation.}
-\details{Raw-response kriging is blocked by default when experimental roles are declared. The package-native engine is a reference implementation for validated single covariance families; nested and advanced block structures are routed to established backends.}
+\details{Raw-response kriging is blocked by default when experimental roles are declared. The residual target predicts a new residual observation including a fresh nugget (it does not interpolate the observed residual at an observed plot); trend/beta supplied with ordinary kriging is an error. The package-native engine is a reference implementation for validated single covariance families; nested and advanced block structures are routed to established backends.}
 \examples{
 data(afs_wheat_grid)
 d <- afs_data(afs_wheat_grid, "yield", "plot_id", row="row", col="col", block="block", genotype="genotype")

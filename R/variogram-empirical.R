@@ -82,6 +82,14 @@ afs_variogram <- function(x, variable = NULL, model = NULL,
     typ <- "omnidirectional"
   }
   if (!nrow(emp)) afs_abort("AFS_E_VARIOGRAM_PAIRS", "No informative lag bins could be constructed from the requested pair geometry.")
+  if (!cloud && !directional && !is.null(lag$requested_n_lags) &&
+      length(unique(emp$lag)) < lag$requested_n_lags) {
+    afs_warn("AFS_W_VARIOGRAM_UNSTABLE", paste0(
+      "Requested n_lags = ", lag$requested_n_lags, " but only ",
+      length(unique(emp$lag)), " lag bin(s) contain pairs at width ",
+      signif(lag$width, 4), " up to cutoff ", signif(lag$cutoff, 4),
+      " (empty bins are omitted, not merged). Increase `cutoff` or reduce `n_lags` for fuller bins."))
+  }
   if (!cloud && sum(emp$np >= 5L, na.rm = TRUE) < 2L) {
     afs_warn("AFS_W_VARIOGRAM_UNSTABLE", "Fewer than two lag bins contain at least five pairs; theoretical model fitting may be weakly identified.")
   }

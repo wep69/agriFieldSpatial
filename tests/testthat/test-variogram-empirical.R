@@ -41,8 +41,8 @@ test_that("sampled clouds are deterministic and cannot be fitted", {
 test_that("Cressie-Hawkins bin estimator matches the finite-sample formula", {
   diff <- c(1, 1, 2, 0)
   n <- length(diff)
-  expected <- mean(sqrt(abs(diff)))^4 / (0.457 + 0.494 / n + 0.045 / n^2)
-  expect_equal(afs_vgm_estimate_bin(diff, "cressie"), expected, tolerance = 1e-14)
+  expected <- 0.5 * mean(sqrt(abs(diff)))^4 / (0.457 + 0.494 / n + 0.045 / n^2)
+  expect_equal(agriFieldSpatial:::afs_vgm_estimate_bin(diff, "cressie"), expected, tolerance = 1e-14)
 })
 
 test_that("incomplete coordinates are removed pairwise without changing plot identity", {
@@ -52,4 +52,13 @@ test_that("incomplete coordinates are removed pairwise without changing plot ide
   expect_equal(length(v$plot_id), 4)
   expect_false("P5" %in% v$plot_id)
   expect_equal(nrow(v$pairs), 6)
+})
+
+test_that("Cressie-Hawkins and modulus recover known gamma under Gaussian differences", {
+  set.seed(20261225)
+  diff <- stats::rnorm(200000, 0, sqrt(2 * 2))  # gamma = 2
+  expect_equal(agriFieldSpatial:::afs_vgm_estimate_bin(diff, "matheron"), 2, tolerance = 0.03)
+  expect_equal(agriFieldSpatial:::afs_vgm_estimate_bin(diff, "cressie"), 2, tolerance = 0.03)
+  expect_equal(agriFieldSpatial:::afs_vgm_estimate_bin(diff, "modulus"), 2, tolerance = 0.03)
+  expect_equal(agriFieldSpatial:::afs_vgm_gamma(0, "exponential", nugget = 0.2, psill = 1, range = 3), 0)
 })

@@ -71,3 +71,29 @@ afs_normalize_model_roles <- function(decl, roles, arg) {
     if (z %in% available_roles) as.character(roles[[z]]) else z
   }, character(1)))
 }
+
+# Safe field access on backend fit objects.  Several backends (lme4's merMod
+# in particular) are S4 objects for which `$` is not defined, so the naive
+# `model$fit$logLik` pattern crashes with a raw S4 error on exactly the
+# mixed-model routes comparison/bootstrap code must handle.  Return NULL for
+# absent fields instead of erroring.
+afs_fit_field <- function(fit, name) {
+  if (is.null(fit)) return(NULL)
+  tryCatch({
+    if (isS4(fit)) {
+      if (name %in% slotNames(fit)) slot(fit, name) else NULL
+    } else if (!is.null(names(fit)) && name %in% names(fit)) {
+      fit[[name]]
+    } else {
+      NULL
+    }
+  }, error = function(e) NULL)
+}
+
+# Canonical (permutation-invariant) ordering of analysis rows by plot
+# identity.  Bootstrap realisations and data hashes must depend on which
+# plot is which, never on the order rows happened to be supplied in: draws
+# are generated in this order and mapped back to the supplied order.
+afs_canonical_order <- function(ids) {
+  order(as.character(ids), method = "radix")
+}

@@ -8,6 +8,11 @@
 #' @param method `"reml"` or `"bayes"`.
 #' @param control Control list.
 #' @param ... Additional backend arguments.
+#' @details Hessian/Wald standard errors for rho are plug-in and optimistic
+#'   on modest grids: in known-truth simulation on a 10x10 lattice, nominal
+#'   95% Wald intervals for rho covered about 85-90%. Prefer profile or
+#'   bootstrap/Bayesian intervals for rho; the retained diagnostics carry
+#'   this coverage note beside `parameter_se`.
 #' @return `afs_fit_ar1xar1()` returns S3 `afs_model`.
 #' @examples
 #' wheat <- read.csv(system.file("extdata", "afs_wheat_grid.csv", package="agriFieldSpatial"))
@@ -50,10 +55,20 @@ afs_fit_ar1xar1 <- function(formula, data, design = NULL, spec = afs_ar1xar1(),
   out <- afs_model_bundle(fit,dat,design,afs_as_formula(formula),if (eng=="sommer_profile") "sommer_profile" else "native_ar1xar1",
                           role="ar1xar1",REML=identical(method,"reml"),
                           routing_log=tibble::tibble(step="fit_ar1xar1",selected_engine=eng,method=method),
-                          backend_diagnostics=list(rho_row=fit$rho_row,rho_col=fit$rho_col,sigma2=fit$sigma2,nugget=fit$nugget,random_variances=fit$random_variances,objective=fit$objective,convergence=fit$convergence,boundary=fit$boundary,missing_cells=nrow(li$missing_cells)))
+                          backend_diagnostics=list(rho_row=fit$rho_row,rho_col=fit$rho_col,sigma2=fit$sigma2,nugget=fit$nugget,random_variances=fit$random_variances,objective=fit$objective,convergence=fit$convergence,boundary=fit$boundary,boundary_detail=fit$boundary_detail,parameter_se=fit$parameter_se,parameter_se_coverage_note="Wald/Hessian SEs for rho under-cover on modest grids (about 85-90% for nominal 95% on 10x10 known-truth simulation); prefer profile/bootstrap/Bayesian intervals for rho",optimizer=fit$optimizer,missing_cells=nrow(li$missing_cells)))
   out$analysis_rows <- fit$analysis_rows; out$spatial_structure <- "ar1xar1"; out$spec <- spec
   out$rho_row <- fit$rho_row; out$rho_col <- fit$rho_col; out$spatial_variance <- fit$sigma2; out$nugget <- fit$nugget
-  if (isTRUE(fit$boundary)) afs_warn("AFS_W_BOUNDARY_ESTIMATE","At least one AR1xAR1 correlation estimate is near |rho| = 1; inspect the profile before interpretation.")
+  if (isTRUE(fit$boundary)) {
+    bd <- fit$boundary_detail
+    parts <- c(if (isTRUE(bd$rho_row)) "rho_row near |rho| = 1",
+               if (isTRUE(bd$rho_col)) "rho_col near |rho| = 1",
+               if (isTRUE(bd$sigma2)) "spatial variance near zero",
+               if (isTRUE(bd$nugget)) "nugget near zero",
+               if (length(bd$random) && any(bd$random)) paste0("random variance near zero: ", paste(names(bd$random)[bd$random], collapse=", ")),
+               if (isTRUE(bd$clamp)) "parameter on the numerical clamp")
+    afs_warn("AFS_W_BOUNDARY_ESTIMATE",paste0("AR1xAR1 boundary estimate (",paste(parts,collapse="; "),"); inspect the profile before interpretation and do not read Wald SEs at face value."))
+  }
+  if (!identical(as.integer(fit$convergence),0L)) afs_warn("AFS_W_OPTIMIZER_CONVERGENCE",paste0("AR1xAR1 optimizer did not report convergence (code ",fit$convergence,") from the selected start; the multi-start audit is in `backend_diagnostics$optimizer`."))
   out
 }
 

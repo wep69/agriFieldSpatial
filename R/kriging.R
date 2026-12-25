@@ -3,7 +3,11 @@
 #' Prediction functions in this release keep treatment/genotype inference
 #' separate from interpolation of a residual or latent spatial process. Raw
 #' response kriging is blocked by default when experimental structure is
-#' declared.
+#' declared. Target semantics: `spatial_process` predicts the latent field
+#' (nugget filtered out); `residual` predicts a NEW residual observation at
+#' the location, including a fresh nugget, so at an observed plot it does
+#' not interpolate the observed residual. A `trend` supplied with
+#' `type = "ordinary"` is an error, never silently ignored.
 #'
 #' @param x Canonical `afs_data` or an `afs_model` associated with `model`.
 #' @param model A converged, kriging-admissible `afs_vgm_fit`.
@@ -34,6 +38,12 @@ afs_krige <- function(x, model, newdata = NULL,
                       trend = NULL, beta = NULL, nmax = Inf, maxdist = Inf,
                       allow_response_kriging = FALSE, backend = "gstat", ...) {
   type <- afs_match(type, c("ordinary", "simple", "universal"), "type")
+  if (identical(type, "ordinary") && !is.null(trend)) {
+    afs_abort("AFS_E_ARGUMENT", "`trend` is not used by ordinary kriging; use `type = 'universal'` (estimated trend) or `type = 'simple'` with known `beta`, or drop `trend`.")
+  }
+  if (identical(type, "ordinary") && !is.null(beta)) {
+    afs_abort("AFS_E_ARGUMENT", "`beta` is not used by ordinary kriging; use `type = 'simple'` for a known mean/trend.")
+  }
   train <- afs_krige_training(x, model)
   target <- afs_krige_guard_target(train, target, allow_response_kriging)
   if (!train$adjusted && isTRUE(allow_response_kriging)) {
@@ -47,10 +57,10 @@ afs_krige <- function(x, model, newdata = NULL,
   backend <- afs_match(backend, c("gstat", "geoR", "native", "auto"), "backend")
   selected <- backend
   if (backend == "auto") {
-    selected <- if (!identical(model$family, "nested") && model$family %in% c("exponential","gaussian","spherical","circular","pentaspherical","matern","stable","wave","hole_effect","periodic","cauchy","generalized_cauchy")) "native" else if (requireNamespace("gstat", quietly=TRUE)) "gstat" else "geoR"
+    selected <- if (!identical(model$family, "nested") && model$family %in% c("exponential","gaussian","spherical","circular","pentaspherical","matern","stable","wave","hole_effect","cauchy","generalized_cauchy")) "native" else if (requireNamespace("gstat", quietly=TRUE)) "gstat" else "geoR"
   }
   if (selected == "native") pr <- afs_krige_native(train, model, nd, type, trend, beta, nmax, maxdist, target)
-  else if (selected == "gstat") pr <- afs_krige_gstat(train, model, nd, type, trend, beta, nmax, maxdist)
+  else if (selected == "gstat") pr <- afs_krige_gstat(train, model, nd, type, trend, beta, nmax, maxdist, target)
   else pr <- afs_krige_geoR(train, model, nd, type, trend, beta)
   if (any(pr$variance < -1e-8, na.rm = TRUE)) afs_warn("AFS_W_BOUNDARY_ESTIMATE", "One or more kriging variances are materially negative, indicating an unstable covariance system; inspect the fit and neighborhood.")
   pr$inside_observed_hull <- inside
@@ -107,8 +117,10 @@ afs_krige_surface <- function(x, model, grid = NULL, resolution = NULL, mask = "
 
 afs_block_points <- function(center_x, center_y, width, height, n = 5L) {
   n <- max(2L, as.integer(n))
-  ox <- seq(-width/2, width/2, length.out=n)
-  oy <- seq(-height/2, height/2, length.out=n)
+  # Cell centers of an n x n equal-area discretization (not endpoints,
+  # which would overweight block edges with equal weights).
+  ox <- ((seq_len(n) - 0.5) / n - 0.5) * width
+  oy <- ((seq_len(n) - 0.5) / n - 0.5) * height
   z <- expand.grid(.afs_x=center_x + ox, .afs_y=center_y + oy)
   z
 }
@@ -142,16 +154,24 @@ afs_krige_block <- function(x, model, blocks, discretization = NULL,
       kbar <- colMeans(K)
       dBB <- afs_vgm_cross_distance(bp, bp, model$anisotropy)
       cBB <- mean(p$psill * afs_vgm_corr(dBB, model$family, p$range, p$shape))
+      # Latent block mean excludes nugget; a residual-observation block mean
+      # carries nugget averaged over the discretization cells.
+      if (target %in% c("residual", "response")) cBB <- cBB + p$nugget / nrow(bp)
       A <- rbind(cbind(C, X), c( t(X), 0 ))
       sol <- as.numeric(afs_solve_sym(A, c(kbar, 1)))
       w <- sol[seq_len(nrow(obs))]
       pred <- sum(w * train$values)
       var <- cBB - 2*sum(w*kbar) + as.numeric(crossprod(w, C %*% w))
-      c(prediction=pred, variance=max(0,var), n_used=nrow(obs))
+      if (is.finite(var) && var < 0 && var > -1e-8 * max(1, cBB)) var <- 0
+      c(prediction=pred, variance=var, n_used=nrow(obs))
     })
     pr <- as.data.frame(do.call(rbind, out)); pr$std_error <- sqrt(pmax(0,pr$variance))
+    if (any(pr$variance < -1e-8, na.rm=TRUE)) afs_warn("AFS_W_BOUNDARY_ESTIMATE", "One or more block-kriging variances are materially negative, indicating an unstable covariance system; values are retained, not clamped to zero.")
     routing <- tibble::tibble(step="block_kriging", requested_backend="native", selected_backend="native", type=type, n_blocks=nrow(b), discretization=ndisc)
     return(afs_kriging_bundle(b, pr, train, model, type, target, "native", routing, support="block"))
+  }
+  if (!is.null(model$anisotropy) && is.finite(model$anisotropy$ratio %||% NA_real_) && model$anisotropy$ratio > 1) {
+    afs_abort("AFS_E_BACKEND_CAPABILITY", "gstat block kriging would not preserve the package anisotropy convention for rectangular blocks; use backend='native' for anisotropic block kriging.")
   }
   if (!requireNamespace("gstat", quietly=TRUE)) afs_abort("AFS_E_BACKEND_MISSING", "Block kriging through `gstat` requires the optional package `gstat`.")
   if (is.list(blocks) && !is.data.frame(blocks) && !inherits(blocks,"sf")) {
@@ -177,6 +197,44 @@ afs_krige_block <- function(x, model, blocks, discretization = NULL,
   afs_kriging_bundle(nd, pr, train, model, type, target, "gstat", routing, backend_diagnostics=list(block=blk), support="block")
 }
 
+
+afs_regression_krige_variance <- function(fit_mean, model, nd) {
+  if (identical(model$family, "nested") || is.null(model$parameters)) return(NULL)
+  v <- model$variogram
+  if (is.null(v) || is.null(v$coords) || is.null(v$values)) return(NULL)
+  p <- model$parameters
+  coords <- as.data.frame(v$coords)
+  C <- tryCatch(afs_vgm_covariance(coords, model$family, p$nugget, p$psill, p$range, p$shape, model$anisotropy),
+                error=function(e) NULL)
+  if (is.null(C)) return(NULL)
+  Ci <- tryCatch(solve(C), error=function(e) NULL)
+  if (is.null(Ci)) return(NULL)
+  X <- stats::model.matrix(fit_mean)
+  if (nrow(X) != nrow(C)) {
+    # Align by analysis rows of the mean fit when residuals were subset.
+    keep <- stats::complete.cases(stats::model.frame(fit_mean))
+    if (sum(keep) == nrow(C)) X <- X[keep, , drop=FALSE] else return(NULL)
+  }
+  X0 <- tryCatch(stats::model.matrix(stats::delete.response(stats::terms(fit_mean)), data=nd,
+                                     xlev=fit_mean$xlevels),
+                 error=function(e) NULL)
+  if (is.null(X0) || !all(colnames(X) %in% colnames(X0))) return(NULL)
+  X0 <- X0[, colnames(X), drop=FALSE]
+  nd_coords <- tryCatch(afs_krige_newdata(nd, list(source_data=v$source_data, coordinate_system=v$coordinate_system,
+                                                   coords=coords)), error=function(e) NULL)
+  if (is.null(nd_coords)) return(NULL)
+  K <- afs_vgm_cross_covariance(coords, nd_coords, model)  # rows: prediction, cols: obs
+  XtX_inv <- tryCatch(solve(crossprod(X)), error=function(e) NULL)
+  if (is.null(XtX_inv)) return(NULL)
+  H <- XtX_inv %*% t(X)
+  c0 <- p$psill
+  vapply(seq_len(nrow(nd)), function(i) {
+    k <- as.numeric(K[i, ])
+    a <- as.numeric(Ci %*% k) + as.numeric(crossprod(H, X0[i, ] - as.numeric(crossprod(X, Ci %*% k))))
+    c0 - 2 * sum(a * k) + as.numeric(crossprod(a, C %*% a))
+  }, numeric(1))
+}
+
 #' Regression kriging
 #'
 #' @param formula Explicit mean/trend formula.
@@ -192,9 +250,9 @@ afs_krige_block <- function(x, model, blocks, discretization = NULL,
 #' data(afs_wheat_grid)
 #' d <- afs_data(afs_wheat_grid, "yield", "plot_id", row="row", col="col", block="block", genotype="genotype")
 #' nd <- transform(as.data.frame(d[1:3,]), row=row+0.2, col=col+0.2)
-#' \dontrun{afs_regression_krige(yield ~ block + genotype, d, newdata=nd, backend="native")}
-#' \dontrun{afs_regression_krige(yield ~ block + genotype, d, newdata=nd, residual_model="exponential", backend="native")}
-#' \dontrun{rk <- afs_regression_krige(yield ~ block + genotype, d, newdata=nd); rk$components}
+#' afs_regression_krige(yield ~ factor(block) + factor(genotype), d, newdata=nd, backend="native")
+#' rk <- afs_regression_krige(yield ~ factor(block) + factor(genotype), d, newdata=nd, residual_model="exponential", backend="native")
+#' rk$predictions
 #' @export
 afs_regression_krige <- function(formula, data, model = NULL, newdata,
                                  residual_model = "auto", backend = "gstat",
@@ -220,10 +278,27 @@ afs_regression_krige <- function(formula, data, model = NULL, newdata,
   nd <- if (inherits(newdata,"afs_data")) as.data.frame(newdata) else as.data.frame(newdata)
   mean_pred <- tryCatch(as.numeric(stats::predict(fit_mean, newdata=nd)), error=function(e) afs_abort("AFS_E_ARGUMENT", paste0("Mean-model prediction failed; check newdata covariates: ", conditionMessage(e))))
   if (any(!is.finite(mean_pred))) afs_abort("AFS_E_ARGUMENT", "Mean-model prediction produced non-finite values; newdata may contain unseen factor levels or missing covariates.")
-  kr <- afs_krige(mean_model, model, newdata=nd, type="ordinary", target="residual", backend=backend, ...)
+  # Residuals have known zero mean under the fitted mean model: simple
+  # kriging (beta=0), not ordinary kriging (which re-estimates an intercept
+  # and double-counts the mean).
+  kr <- afs_krige(mean_model, model, newdata=nd, type="simple", beta=0, target="residual", backend=backend, ...)
   kr$predictions$mean_prediction <- mean_pred
   kr$predictions$spatial_prediction <- kr$predictions$prediction
   kr$predictions$prediction <- mean_pred + kr$predictions$spatial_prediction
+  # Exact plug-in prediction variance of mean + spatial process, accounting
+  # for OLS mean estimation: pred = a'y, Var = c0 - 2 a'k + a'C a, where
+  # a' = k'C^-1 + (x0' - k'C^-1 X)(X'X)^-1 X'. Reporting only the residual
+  # kriging variance would omit mean-model uncertainty.
+  exact_var <- afs_regression_krige_variance(fit_mean, model, nd)
+  if (!is.null(exact_var)) {
+    kr$predictions$spatial_variance <- kr$predictions$variance
+    kr$predictions$variance <- exact_var
+    kr$predictions$std_error <- sqrt(pmax(0, exact_var))
+    kr$backend_diagnostics$variance_definition <- "plug-in Var(mean + latent spatial process), OLS mean uncertainty included; covariance parameters held fixed"
+  } else {
+    afs_warn("AFS_W_KRIGING_VARIANCE_TARGET", "Exact regression-kriging variance is unavailable for this residual model; reported variance is the residual kriging variance only and omits mean-model uncertainty.")
+    kr$backend_diagnostics$variance_definition <- "residual kriging variance only (mean uncertainty omitted)"
+  }
   kr$type <- "regression"
   kr$target <- "response"
   kr$components <- if (return_components) list(mean_model=fit_mean, residual_model=model) else NULL

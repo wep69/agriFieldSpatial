@@ -20,9 +20,13 @@ afs_fit_rowcol(formula, data, design = NULL, row = "row", col = "col",
 \description{Adds explicit row/column effects to the declared experimental design without replacing block or treatment/genotype terms.}
 \examples{
 data(afs_wheat_grid)
-d <- afs_data(afs_wheat_grid,"yield","plot_id",row="row",col="col",block="block",genotype="genotype")
-des <- afs_design(d,"rcbd",block="block",genotype="genotype",fixed="genotype",random="block")
-\dontrun{afs_fit_rowcol(yield ~ genotype,d,des,row_effect="random",col_effect="random")}
-\dontrun{afs_fit_rowcol(yield ~ genotype,d,des,row_effect="fixed",col_effect="random")}
-\dontrun{afs_residual_map(afs_fit_rowcol(yield ~ genotype,d,des),d)}
+d <- afs_data(afs_wheat_grid, "yield", "plot_id", row = "row", col = "col",
+              block = "block", genotype = "genotype")
+des <- afs_design(d, "rcbd", block = "block", genotype = "genotype",
+                  fixed = "genotype", random = "block")
+afs_fit_rowcol(yield ~ genotype, d, des, row_effect = "random",
+               col_effect = "random")
+afs_fit_rowcol(yield ~ genotype, d, des, row_effect = "fixed",
+               col_effect = "random")
+afs_residual_map(afs_fit_rowcol(yield ~ genotype, d, des))
 }

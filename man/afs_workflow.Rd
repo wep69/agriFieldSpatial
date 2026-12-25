@@ -37,7 +37,11 @@ afs_workflow(
 \description{Orchestrates existing package estimators while exposing every automatic route and allowing the non-spatial baseline to remain selected.}
 \examples{
 data(afs_maize_rcbd)
-afs_workflow(afs_maize_rcbd,"yield",spatial="none",compare=FALSE,plot_id="plot_id",row="row",col="col",block="block",treatment="nitrogen",seed=1)
-afs_workflow(afs_maize_rcbd,"yield",spatial="auto",compare=TRUE,plot_id="plot_id",row="row",col="col",block="block",treatment="nitrogen",seed=2)
-\dontrun{afs_workflow(afs_maize_rcbd,"yield",uncertainty="bootstrap",B=199,plot_id="plot_id",row="row",col="col",block="block",treatment="nitrogen",seed=3)}
+afs_workflow(afs_maize_rcbd, "yield", spatial = "none", compare = FALSE,
+             plot_id = "plot_id", row = "row", col = "col", block = "block",
+             treatment = "nitrogen", seed = 1)
+## Bootstrap uncertainty at a declared smoke size B = 19 (warning shown).
+afs_workflow(afs_maize_rcbd, "yield", uncertainty = "bootstrap", B = 19,
+             plot_id = "plot_id", row = "row", col = "col", block = "block",
+             treatment = "nitrogen", seed = 3)
 }

@@ -1,14 +1,21 @@
 #' Create canonical agricultural field-trial data
 #'
 #' Constructs the non-destructive `afs_data` object used throughout
-#' `agriFieldSpatial`. Observed values are preserved exactly; no imputation,
-#' smoothing, spatial correction, or outlier deletion is performed.
+#' `agriFieldSpatial`. Observed values are preserved exactly (including the
+#' supplied row order); no imputation, smoothing, spatial correction, or
+#' outlier deletion is performed. The retained SHA-256 `afs_hash` is computed
+#' over rows sorted by `plot_id`, so the same plots supplied in a different
+#' row order have the identical data identity.
 #'
 #' @param data A data frame or tibble.
 #' @param response,plot_id Single column names.
 #' @param row,col,x,y Optional field-position columns.
 #' @param block,replicate,treatment,genotype,check,subplot Optional design-role columns.
-#' @param units Named list or character metadata describing measurement units.
+#' @param units Measurement units as a named list or named character vector
+#'   with canonical keys `response` (e.g. `"Mg ha-1"`) and
+#'   `coordinate_units` (e.g. `"m"`); `coordinates`/`coordinate` are accepted
+#'   aliases for `coordinate_units`. Declared units travel into figure axes
+#'   and legends; undeclared units are shown as undeclared, never guessed.
 #' @param metadata Named provenance metadata.
 #' @param strict If `TRUE`, structural violations stop construction.
 #' @return An S3 `afs_data` tibble with linked `AfsField`, role registry, and SHA-256 schema hash.
@@ -84,8 +91,17 @@ afs_data <- function(data, response, plot_id, row = NULL, col = NULL, x = NULL, 
   roles <- list(response = response, plot_id = plot_id, row = row, col = col, x = x, y = y,
                 block = block, replicate = replicate, treatment = treatment,
                 genotype = genotype, check = check, subplot = subplot)
+  # Normalise units to a named list with canonical keys so a named character
+  # vector is not silently ignored and alias keys do not rely on partial
+  # matching of `$`.
+  if (is.character(units) && !is.null(names(units)) && any(nzchar(names(units))))
+    units <- as.list(units)
+  if (is.list(units)) {
+    if (is.null(units[["coordinate_units"]]))
+      units[["coordinate_units"]] <- units[["coordinates"]] %||% units[["coordinate"]] %||% NULL
+  }
   coordinate_units <- NULL
-  if (is.list(units)) coordinate_units <- units$coordinate_units %||% units$coordinate %||% NULL
+  if (is.list(units)) coordinate_units <- units[["coordinate_units"]] %||% NULL
   field_grid <- data.frame(
     plot_id = as.character(pid),
     row = if (is.null(row)) rep(NA_real_, nrow(data)) else data[[row]],
@@ -95,8 +111,16 @@ afs_data <- function(data, response, plot_id, row = NULL, col = NULL, x = NULL, 
     stringsAsFactors = FALSE
   )
   field_metadata <- c(list(plot_id = as.character(pid), grid = field_grid, source_columns = roles), metadata)
+  # Identity hashes are row-order invariant: hash the same plots sorted by
+  # plot_id, so permuting input rows never changes data/field identity.
+  canon <- afs_canonical_order(pid)
   field <- AfsField(
-    field_id = paste0("field-", substr(afs_hash(list(pid, row, col, x, y)), 1L, 12L)),
+    field_id = paste0("field-", substr(afs_hash(list(
+      plot_id = as.character(pid)[canon],
+      row = if (is.null(row)) NULL else data[[row]][canon],
+      col = if (is.null(col)) NULL else data[[col]][canon],
+      x = if (is.null(x)) NULL else data[[x]][canon],
+      y = if (is.null(y)) NULL else data[[y]][canon])), 1L, 12L)),
     row = if (is.null(row)) NULL else data[[row]],
     col = if (is.null(col)) NULL else data[[col]],
     x = if (is.null(x)) NULL else data[[x]],
@@ -105,7 +129,9 @@ afs_data <- function(data, response, plot_id, row = NULL, col = NULL, x = NULL, 
     coordinate_units = coordinate_units, orientation = NULL, crs = sf_crs,
     missing_cells = afs_empty_df(), metadata = field_metadata
   )
-  schema_hash <- afs_hash(list(data = as.data.frame(data), roles = roles, units = units, metadata = metadata))
+  canon_df <- as.data.frame(data)[canon, , drop = FALSE]
+  rownames(canon_df) <- NULL
+  schema_hash <- afs_hash(list(data = canon_df, roles = roles, units = units, metadata = metadata))
   class(data) <- unique(c("afs_data", class(data)))
   attr(data, "afs_field") <- field
   attr(data, "afs_roles") <- roles

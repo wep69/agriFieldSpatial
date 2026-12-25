@@ -26,8 +26,19 @@ afs_design_candidates(
 \value{An S3 \code{afs_design_candidates}.}
 \description{Generates multiple candidate randomizations and preserves rejected designs and reasons.}
 \examples{
-f <- AfsField(field_id="f",row=rep(1:6,each=6),col=rep(1:6,6),x=NULL,y=NULL,plot_width=NULL,plot_length=NULL,coordinate_units=NULL,orientation=NULL,crs=NULL,missing_cells=data.frame(),metadata=list())
-afs_design_candidates(f,c("A","B","C"),designs="rcbd",constraints=list(reps=3),n_candidates=3,seed=1)
-afs_design_candidates(f,c("A","B","C"),designs=c("rcbd","row_column"),constraints=list(reps=3),n_candidates=4,seed=2)
-\dontrun{afs_design_candidates(f,paste0("G",1:12),designs="alpha_lattice",constraints=list(reps=2),backend="FielDHub",seed=3)}
+f <- AfsField(field_id = "f", row = rep(1:6, each = 6), col = rep(1:6, 6),
+              x = NULL, y = NULL, plot_width = NULL, plot_length = NULL,
+              coordinate_units = NULL, orientation = NULL, crs = NULL,
+              missing_cells = data.frame(), metadata = list())
+afs_design_candidates(f, c("A", "B", "C"), designs = "rcbd",
+                      constraints = list(reps = 3), n_candidates = 3, seed = 1)
+## Alpha-lattice generation is routed to optional FielDHub.
+if (requireNamespace("FielDHub", quietly = TRUE)) {
+  ## Incomplete-block size k is explicit (never guessed).
+  afs_design_candidates(f, paste0("G", 1:12), designs = "alpha_lattice",
+                        constraints = list(reps = 2), n_candidates = 2,
+                        backend = "FielDHub", seed = 3, k = 3)
+} else {
+  cat("SKIP (declared): optional backend 'FielDHub' is not installed.\n")
+}
 }

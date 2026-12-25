@@ -12,7 +12,7 @@ afs_neighbor_map(x, neighbors = c("rook", "queen", "distance", "k"),
 \item{k}{Positive nearest-neighbor count.}
 \item{plot_id}{Optional focal plot identifier.}
 \item{return_graph}{Return the graph bundle rather than only the plot.}
-\item{...}{Reserved.}
+\item{...}{Optional \code{title}.}
 }
 \value{An \code{afs_neighbor_map} containing a ggplot, sparse adjacency matrix, edge table, and node data, or only the ggplot.}
 \description{Builds a symmetric physical adjacency graph for exploratory diagnostics. No spatial covariance parameter is estimated.}

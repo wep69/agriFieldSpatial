@@ -26,6 +26,7 @@ afs_ar1xar1 <- function(row = "row", col = "col", rho_row = NULL, rho_col = NULL
     residual_structure=list(type="AR1xAR1",row=row,col=col,rho_row=rho_row,rho_col=rho_col,estimate=estimate,nugget=nugget),
     spatial_structure="separable_lattice", genotype_role=NULL, backend=backend,
     estimation="REML", control=list(), validation_tier=if (backend %in% c("auto","native_profile")) "tier1-reference" else "tier2",
-    metadata=list(generated_by="afs_ar1xar1",generated_version=afs_pkg_version(),parameter_bounds=c(-1,1))
+    metadata=list(generated_by="afs_ar1xar1",generated_version=afs_pkg_version(),parameter_bounds=c(-1,1),
+                  estimation_rho_clamp=0.999,optimizer="BFGS multistart with tanh clamp and excursion penalty")
   )
 }

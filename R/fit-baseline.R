@@ -82,6 +82,30 @@ afs_fit_classical <- function(formula, data, design = NULL,
   afs_model_bundle(fit, data, design, formula, engine = "classical", role = "baseline", routing_log = routing)
 }
 
+
+# Wrap every random term in parentheses: `y ~ g + 1 | block` would otherwise be
+# parsed by lme4 as a random slope `(g + 1 | block)`, a different model.
+afs_lme4_random_text <- function(random) {
+  txt <- paste(deparse(random[[2L]]), collapse = "")
+  if (grepl("^\\(.*\\)(\\s*\\+\\s*\\(.*\\))*$", txt)) return(txt)
+  parts <- trimws(strsplit(txt, "+", fixed = TRUE)[[1L]])
+  paste(vapply(parts, function(z) if (startsWith(z, "(")) z else paste0("(", z, ")"), character(1)), collapse = " + ")
+}
+
+# sommer uses vsr() grouping, not lme4 bar syntax.
+afs_sommer_random_formula <- function(random) {
+  txt <- paste(deparse(random[[2L]]), collapse = "")
+  parts <- trimws(strsplit(txt, "+", fixed = TRUE)[[1L]])
+  groups <- character()
+  for (z in parts) {
+    z <- gsub("^\\(|\\)$", "", trimws(z))
+    m <- regmatches(z, regexec("^1\\s*\\|\\s*(.+)$", z))[[1L]]
+    if (length(m) != 2L) afs_abort("AFS_E_BACKEND_CAPABILITY", "The sommer baseline adapter is validated for random-intercept grouping terms only (`~ 1 | group`).")
+    groups <- c(groups, trimws(m[[2L]]))
+  }
+  stats::as.formula(paste0("~ ", paste(paste0("vsr(", groups, ")"), collapse = " + ")))
+}
+
 #' @rdname afs_baseline_models
 #' @export
 afs_fit_mixed <- function(formula, random = NULL, data, design = NULL,
@@ -93,6 +117,10 @@ afs_fit_mixed <- function(formula, random = NULL, data, design = NULL,
   afs_assert_flag(REML, "REML")
   if (!is.list(control)) afs_abort("AFS_E_ARGUMENT", "`control` must be a list.")
   formula <- afs_as_formula(formula)
+  if (is.null(random) && !is.null(design)) {
+    cols <- intersect(unique(afs_prop(design, "fixed_random_policy")$random_columns %||% character()), names(data))
+    if (length(cols) > 1L) random <- stats::as.formula(paste0("~ ", paste(paste0("(1 | ", cols, ")"), collapse = " + ")))
+  }
   random <- afs_random_formula(random, data, design)
   if (is.null(random)) afs_abort("AFS_E_DESIGN_UNDEFINED", "A mixed baseline requires an explicit or design-derived random-effect specification.")
   vars <- unique(c(all.vars(formula), all.vars(random)))
@@ -117,7 +145,7 @@ afs_fit_mixed <- function(formula, random = NULL, data, design = NULL,
   fit <- tryCatch({
     if (engine == "lme4") {
       fixed_txt <- paste(deparse(formula), collapse = "")
-      random_txt <- paste(deparse(random[[2L]]), collapse = "")
+      random_txt <- afs_lme4_random_text(random)
       ff <- stats::as.formula(paste0(fixed_txt, " + ", random_txt), env = environment(formula))
       ctrl <- if (length(control)) do.call(lme4::lmerControl, control) else lme4::lmerControl()
       lme4::lmer(ff, data = dat, REML = REML, control = ctrl, ...)
@@ -125,7 +153,7 @@ afs_fit_mixed <- function(formula, random = NULL, data, design = NULL,
       ctrl <- if (length(control)) do.call(nlme::lmeControl, control) else nlme::lmeControl()
       nlme::lme(fixed = formula, random = random, data = dat, method = if (REML) "REML" else "ML", na.action = stats::na.exclude, control = ctrl, ...)
     } else {
-      args <- c(list(fixed = formula, random = random, data = dat, verbose = FALSE), control, list(...))
+      args <- c(list(fixed = formula, random = afs_sommer_random_formula(random), data = dat, verbose = FALSE), control, list(...))
       do.call(sommer::mmer, args)
     }
   }, error = function(e) {
@@ -199,7 +227,11 @@ afs_fit_baseline <- function(data, design, formula = NULL, genotype = c("auto", 
     out <- afs_fit_classical(formula, data, design = design, ...)
   } else {
     random_cols <- unique(policy$random_columns %||% character())
-    if (!is.null(block) && !block %in% random_cols) random_cols <- c(block, random_cols)
+    # A block declared fixed stays fixed; it is not silently promoted to a
+    # random term. Only an explicitly requested mixed engine with no other
+    # grouping term may use an undeclared-policy block as the grouping factor.
+    if (explicit_engine && !length(random_cols) && genotype_role != "random" &&
+        !is.null(block) && !block %in% (policy$fixed_columns %||% character())) random_cols <- block
     if (genotype_role == "random" && !target %in% random_cols) random_cols <- c(random_cols, target)
     random_cols <- intersect(random_cols, names(data))
     if (!length(random_cols)) {
@@ -217,6 +249,12 @@ afs_fit_baseline <- function(data, design, formula = NULL, genotype = c("auto", 
           out <- afs_fit_mixed(formula, random = random, data = data, design = design, engine = engine, REML = REML, ...)
         }
       } else {
+        if (length(random_cols) > 1L && engine %in% c("nlme")) {
+          afs_abort("AFS_E_BACKEND_CAPABILITY", "Multiple random grouping terms require the lme4 route in this release; the nlme baseline adapter would silently drop grouping terms.")
+        }
+        if (length(random_cols) > 1L && identical(engine, "sommer")) {
+          random <- stats::as.formula(paste0("~ ", paste(paste0("(1 | ", random_cols, ")"), collapse = " + ")))
+        }
         out <- afs_fit_mixed(formula, random = random, data = data, design = design, engine = engine, REML = REML, ...)
       }
     }

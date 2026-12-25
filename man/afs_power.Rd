@@ -21,14 +21,14 @@ afs_power(
 \item{analysis}{Built-in analysis label or user function.}
 \item{effect}{Declared test or selection target.}
 \item{n_sim}{Simulation count.}
-\item{alpha}{Test level.}
+\item{alpha}{Test level; for prediction coverage the interval level is 1 - alpha.}
 \item{target}{Test, selection or prediction operating characteristic.}
 \item{seed}{Seed.}
 \item{parallel}{Use optional reproducible future execution.}
 \item{...}{Reserved controls.}
 }
 \value{An S3 \code{afs_power}.}
-\description{Reports operating characteristics, Monte Carlo uncertainty and all failed simulation/refit attempts.}
+\description{Reports operating characteristics, Monte Carlo uncertainty and all failed simulation/refit attempts. Failures remain in the attempted denominator for power, coverage and selection alike; conditional-on-success rows are labelled.}
 \examples{
 d <- afs_simulate_design("rcbd",c("A","B"),reps=4,seed=1)
 t <- list(intercept=10,treatment_effects=c(A=0,B=.8),response=list(family="gaussian",sd=1))

@@ -14,7 +14,7 @@ test_that("simple kriging requires known beta", {
 test_that("raw experimental response kriging is guarded", {
   f <- make_kriging_fixture(TRUE)
   expect_error(afs_krige(f$data,f$fit,data.frame(row=2,col=2),backend="native"), class="AFS_E_KRIGING_TARGET")
-  expect_warning(afs_krige(f$data,f$fit,data.frame(row=2,col=2),allow_response_kriging=TRUE,backend="native"), class="AFS_W_RAW_SPATIAL_TARGET", fixed=FALSE)
+  expect_warning(afs_krige(f$data,f$fit,data.frame(row=2,col=2),allow_response_kriging=TRUE,backend="native"), class="AFS_W_RAW_SPATIAL_TARGET")
 })
 
 test_that("surface prediction respects field mask", {

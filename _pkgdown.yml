@@ -1,0 +1,170 @@
+# pkgdown configuration for agriFieldSpatial (Fase 4, Frente A).
+# Reference coverage is total: every man/*.Rd topic appears exactly once
+# below (81 topics covering the 92 NAMESPACE exports, the 105 registered
+# S3 methods, the 10 teaching data sets and the package/re-export topics);
+# there are no orphan topics and no duplicated entries. Verified with
+# pkgdown::check_pkgdown() (see fase4/auditoria_eval_false.md).
+url: https://wep69.github.io/agriFieldSpatial/
+template:
+  bootstrap: 5
+
+authors:
+  Walter Esfrain Pereira:
+    href: https://orcid.org/0000-0003-1085-0191
+  Magali Haidee Pereira Martinez:
+    href: https://orcid.org/0009-0009-5419-959X
+
+home:
+  links:
+    - text: "Report a bug"
+      href: https://github.com/wep69/agriFieldSpatial/issues
+    - text: "Browse source"
+      href: https://github.com/wep69/agriFieldSpatial
+
+development:
+  mode: auto
+
+reference:
+  - title: "Package, specification classes and teaching data"
+    desc: "Package topic, the eight S7 specification classes, the ten frozen simulated teaching data sets and re-exports."
+    contents:
+      - agriFieldSpatial-package
+      - AfsClasses
+      - afs_teaching_data
+      - reexports
+  - title: "Field data, layout, design semantics and planning"
+    desc: "Canonical data, layout, design declaration, roles, validation, workflow planning and capability routing."
+    contents:
+      - afs_data
+      - afs_layout
+      - afs_design
+      - afs_roles
+      - afs_validate
+      - afs_plan
+      - afs_capabilities
+      - afs_doctor
+  - title: "Field maps and spatial diagnostics"
+    desc: "Field/heat/neighbour/residual maps, Moran, trend screens and the integrated spatial-signal diagnostic."
+    contents:
+      - afs_field_map
+      - afs_heatmap
+      - afs_neighbor_map
+      - afs_spatial_signal
+      - afs_trend
+      - afs_moran
+      - afs_residual_map
+  - title: "Design-aware baselines"
+    desc: "Classical, mixed and automatic non-spatial baseline models."
+    contents:
+      - afs_baseline_models
+  - title: "Variography, anisotropy and model selection"
+    desc: "Empirical, directional and cloud variograms, candidates, fitting, nested structures, anisotropy and ranking."
+    contents:
+      - afs_variogram
+      - afs_variogram_directional
+      - afs_variogram_cloud
+      - afs_variogram_candidates
+      - afs_variogram_fit
+      - afs_variogram_nested
+      - afs_anisotropy
+      - afs_variogram_rank
+  - title: "Kriging and geostatistical models"
+    desc: "Point/surface/block kriging, cross-validation, regression and cokriging, and geostatistical model fitting."
+    contents:
+      - afs_krige
+      - afs_krige_cv
+      - afs_regression_krige
+      - afs_cokrige
+      - afs_fit_geostat
+  - title: "Row/column, AR1, P-spline, SPDE and spatial GLMM field models"
+    desc: "Lattice and continuous-space field models with declared backends."
+    contents:
+      - afs_fit_rowcol
+      - afs_fit_ar1
+      - afs_ar1xar1
+      - afs_fit_ar1xar1
+      - afs_fit_spats
+      - afs_spatial_trend
+      - afs_effective_dimension
+      - afs_fit_spde
+      - afs_fit_spatial_glmm
+  - title: "Model comparison and genetic estimands"
+    desc: "Portfolio comparison, precision gain, BLUE/BLUP, PEV/SED, heritability and rank stability."
+    contents:
+      - afs_compare
+      - afs_precision_gain
+      - afs_blue
+      - afs_pev
+      - afs_heritability
+      - afs_rank_stability
+  - title: "Influence, local anomalies and resistant sensitivity"
+    desc: "Influence diagnostics, outlier flagging without automatic deletion, local anomalies, spatial residuals and robust sensitivity."
+    contents:
+      - afs_influence
+      - afs_outlier
+      - afs_local_anomaly
+      - afs_spatial_residuals
+      - afs_robust_sensitivity
+  - title: "Dependence-aware bootstrap uncertainty"
+    desc: "Bootstrap engine and variogram/model/precision/rank bootstrap frequencies with attempted denominators."
+    contents:
+      - afs_bootstrap
+      - afs_variogram_boot
+      - afs_model_boot
+      - afs_precision_boot
+      - afs_rank_boot
+  - title: "Bayesian spatial models and posterior uncertainty"
+    desc: "SPDE, AR1xAR1 and MCMC/NNGP routes, posterior summaries/decisions, prior sensitivity and known-truth calibration."
+    contents:
+      - afs_bayes_spde
+      - afs_bayes_ar1xar1
+      - afs_bayes_mcmc
+      - afs_posterior_summary
+      - afs_posterior_decision
+      - afs_bayes_prior_sensitivity
+      - afs_calibration
+  - title: "Simulation, power and future design"
+    desc: "Field/design simulation, operating characteristics, power and future-design candidates, evaluation and recommendation."
+    contents:
+      - afs_simulate
+      - afs_simulate_field
+      - afs_simulate_spatial
+      - afs_simulate_design
+      - afs_power
+      - afs_design_candidates
+      - afs_design_evaluate
+      - afs_design_recommend
+  - title: "Workflow, reporting and presentation"
+    desc: "End-to-end workflow, auditable reports, palettes/theme, tidy/glance tables, plots and print methods."
+    contents:
+      - afs_workflow
+      - afs_report
+      - afs_presentation
+      - afs_palettes
+      - theme_afs
+      - tidy
+      - afs_autoplot
+      - afs_print
+
+articles:
+  - title: "Tutorials and module vignettes (v00-v17)"
+    desc: "Each vignette declares its executed and non-executed code blocks at the top; non-executed reference code is never presented as computed output."
+    contents:
+      - v00-foundations-to-advanced-tutorial
+      - v01-field-data-layout-design-semantics
+      - v02-design-aware-baselines-and-spatial-diagnostics
+      - v03-extensive-variography-anisotropy-model-selection
+      - v04-directional-variograms-anisotropy-nested-models
+      - v05-kriging-and-geostatistical-prediction
+      - v06-design-aware-baselines-and-row-column-models
+      - v07-ar1-ar1-field-models
+      - v08-spats-p-splines-and-spatial-smoothers
+      - v09-geostatistical-spde-and-spatial-glmm
+      - v10-model-portfolios-and-precision-gain
+      - v11-blue-blup-pev-sed-heritability-rank-stability
+      - v12-influence-local-anomalies-and-resistant-sensitivity
+      - v13-spatial-bootstrap-and-model-selection-uncertainty
+      - v14-bayesian-spatial-field-trials
+      - v15-simulation-power-and-future-design
+      - v16-reporting-reproducibility-and-validation
+      - v17-state-of-the-art-and-backend-crosswalk

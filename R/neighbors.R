@@ -9,7 +9,7 @@
 #' @param k Positive number of nearest neighbors.
 #' @param plot_id Optional focal plot identifier.
 #' @param return_graph Return an `afs_neighbor_map` bundle; if `FALSE`, return only the plot.
-#' @param ... Reserved.
+#' @param ... Optional `title`.
 #' @return An S3 `afs_neighbor_map` with `$plot`, sparse `$adjacency`, `$edges`, and `$data`, or a ggplot.
 #' @examples
 #' d <- data.frame(plot=1:9,row=rep(1:3,each=3),col=rep(1:3,3),trt=rep(letters[1:3],3),y=1:9)
@@ -66,11 +66,22 @@ afs_neighbor_map <- function(x, neighbors = c("rook", "queen", "distance", "k"),
   edges <- data.frame(from = ids[ij[,1]], to = ids[ij[,2]], x = px[ij[,1]], y = py[ij[,1]], xend = px[ij[,2]], yend = py[ij[,2]], stringsAsFactors = FALSE)
   nodes <- data.frame(plot_id = ids, x = px, y = py, degree = rowSums(A), focal = if (is.null(plot_id)) FALSE else ids %in% as.character(plot_id), stringsAsFactors = FALSE)
   if (!is.null(plot_id) && !as.character(plot_id) %in% ids) afs_abort("AFS_E_ARGUMENT", "`plot_id` was not found in the field.")
+  dots <- list(...)
+  nodes$edge <- px %in% range(px) | py %in% range(py)
   p <- ggplot2::ggplot(nodes, ggplot2::aes(x = x, y = y)) +
-    ggplot2::geom_segment(data = edges, ggplot2::aes(x = x, y = y, xend = xend, yend = yend), inherit.aes = FALSE, linewidth = 0.35) +
-    ggplot2::geom_point(ggplot2::aes(size = degree, shape = focal)) +
-    ggplot2::coord_equal() + ggplot2::theme_minimal() + ggplot2::labs(x = if (use_metric) "x" else "Column", y = if (use_metric) "y" else "Row", size = "Degree", shape = "Focal")
+    ggplot2::geom_segment(data = edges, ggplot2::aes(x = x, y = y, xend = xend, yend = yend), inherit.aes = FALSE, linewidth = 0.35, colour = "grey60") +
+    ggplot2::geom_point(ggplot2::aes(size = degree, shape = focal, colour = degree)) +
+    ggplot2::scale_colour_gradientn(name = "Degree", colours = .afs_pal_seq) +
+    ggplot2::coord_equal() + theme_afs() +
+    ggplot2::labs(title = afs_plot_title(dots, paste0("Neighbourhood graph (", neighbors, ")")),
+      subtitle = paste0(nrow(edges), " edges; ", sum(nodes$edge), " edge plots on the field boundary (see $data$edge)"),
+      x = if (use_metric) "x" else "Column", y = if (use_metric) "y" else "Row",
+      size = "Degree", shape = "Focal",
+      caption = "Degree is encoded by both size and viridis colour (redundant encoding).")
   if (!use_metric) p <- p + ggplot2::scale_y_reverse()
+  p <- afs_attach_plot(p, nodes,
+    paste0("Neighbourhood graph with ", nrow(edges), " edges; point size/colour is plot degree."),
+    "sequential (viridis)")
   sp <- Matrix::Matrix(A, sparse = TRUE)
   out <- structure(list(plot = p, adjacency = sp, edges = tibble::as_tibble(edges), data = tibble::as_tibble(nodes), rule = neighbors, distance = distance, k = k), class = "afs_neighbor_map")
   if (return_graph) out else p

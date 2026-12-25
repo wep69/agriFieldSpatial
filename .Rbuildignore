@@ -38,3 +38,4 @@
 ^agriFieldSpatial\.Rcheck$
 ^\.github$
 ^docs$
+^_pkgdown\.yml$
