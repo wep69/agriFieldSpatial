@@ -222,6 +222,11 @@ vf <- afs_variogram_fit(afs_variogram(baseline, n_lags = 8),
 tidy(afs_krige(baseline, vf,
                data.frame(row = c(6.5, 3.5), col = c(9.5, 4.5)),
                backend = "native"))
+kr <- afs_krige(baseline, vf,
+                expand.grid(row = seq(1, 12, by = 0.5),
+                            col = seq(1, 18, by = 0.5)),
+                backend = "native")
+autoplot(kr)  # prediction and kriging SD maps, separate scales
 ```
 
 | Row | Col | Residual prediction | Kriging SD | 95% plug-in interval |
@@ -234,6 +239,8 @@ observed plots, the fitted residual surface adds little beyond the
 design terms — consistent with the small structured share of the sill
 above. The interval is a labelled normal plug-in interval; it does not
 propagate variogram-parameter uncertainty.
+
+![Kriging residual prediction and kriging standard deviation maps over the field grid](figs/kriging-residual.png)
 
 ## Bootstrap rank stability (frequencies, not probabilities)
 
@@ -361,6 +368,8 @@ classical analysis and plug-in parametric bootstrap, not the coverage
 of a correctly specified spatial model. `n_sim = 100` gives a coverage
 MCSE of about 0.022 at the nominal level: enough to flag gross
 under-coverage (0.88, 0.50), not to distinguish 0.94 from 0.95.
+![Calibration coverage for bootstrap percentile and posterior HDI intervals against nominal 0.95](figs/calibration-coverage.png)
+
 Increasing `n_sim` is the remedy, at a declared cost of roughly
 2.3 s per replicate with `B = 199`.
 
@@ -371,8 +380,10 @@ library(agriFieldSpatial)
 design <- afs_simulate_design("rcbd", c("A", "B"), reps = 4, seed = 1)
 truth <- list(intercept = 10, treatment_effects = c(A = 0, B = 0.8),
               response = list(family = "gaussian", sd = 1))
-tidy(afs_power(design, truth, effect = c("A", "B"), n_sim = 100,
-               target = "test", seed = 2))
+pw <- afs_power(design, truth, effect = c("A", "B"), n_sim = 100,
+                target = "test", seed = 2)
+tidy(pw)
+autoplot(pw)
 ```
 
 For a true difference of 0.8 with residual sd 1 and only 4 replicates,
@@ -382,6 +393,8 @@ conclusion to reach *before* planting. `afs_design_candidates()`,
 `afs_design_evaluate()` and `afs_design_recommend()` extend this to
 comparing candidate future designs, returning the Pareto-efficient set
 by default rather than forcing one winner.
+
+![Simulation-based power estimate with Monte Carlo uncertainty](figs/power-simulation.png)
 
 ## What else is in the package
 
